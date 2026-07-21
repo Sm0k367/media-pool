@@ -1,0 +1,23 @@
+EPIC OS — MEDIA STUDIO (media-pool)
+===================================
+
+Folder: Desktop\epic-os  (repo: Sm0k367/media-pool)
+Run:    npm install
+        npm run dev
+Open:   http://localhost:3000
+
+FULLY LOCAL (default)
+- Images, Brand Kit, Remix, Week Pack storyboards, Library, stitch
+- No API keys required
+- Data in browser localStorage
+
+OPTIONAL PIXIO (real MP4 / MP3 / HD voice)
+1. Copy .env.example → .env.local
+2. PIXIO_API_KEY=pxio_live_...
+3. Restart npm run dev
+
+FORCE LOCAL ONLY
+  EPIC_LOCAL_ONLY=1 in .env.local
+
+NAV
+  Make · Brand Kit · Library · Remix on any card · Week Pack on Make page
