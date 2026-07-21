@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Dev: allow LAN / Tailscale / 127.0.0.1 HMR (was blocking cross-origin)
+  // Standalone output → Docker / Railway / Render / any Node host
+  output: "standalone",
+  // Dev: allow LAN / Tailscale / 127.0.0.1 HMR
   allowedDevOrigins: ["127.0.0.1", "localhost", "100.119.198.67"],
   images: {
     remotePatterns: [

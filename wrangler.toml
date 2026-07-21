@@ -1,0 +1,26 @@
+# Cloudflare — Next.js on Workers via OpenNext
+# Docs: https://opennext.js.org/cloudflare
+#
+# Install (when deploying to CF):
+#   npm i -D @opennextjs/cloudflare wrangler
+#   npx opennextjs-cloudflare build
+#   npx wrangler deploy
+#
+# Or run the Docker image on Cloudflare Containers / any VM.
+#
+# Env (Dashboard → Settings → Variables):
+#   ADMIN_PASSWORD
+#   ADMIN_SECRET
+#   PIXIO_API_KEY (optional)
+#   EPIC_LOCAL_ONLY (optional)
+
+name = "media-pool"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Uncomment after OpenNext adapter is added:
+# main = ".open-next/worker.js"
+# assets = { directory = ".open-next/assets", binding = "ASSETS" }
+
+[vars]
+# EPIC_LOCAL_ONLY = "0"

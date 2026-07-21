@@ -59,6 +59,13 @@ function AppShellBody({ children }: { children: React.ReactNode }) {
       tip: "See EVERYTHING you made, saved forever. Click anything to play it.",
     },
     {
+      href: "/admin",
+      label: "Admin",
+      short: "Admin",
+      match: pathname === "/admin" || pathname.startsWith("/admin/"),
+      tip: "Deploy-anywhere control panel — health, env, platform status.",
+    },
+    {
       href: "/library?shelf=videos",
       label: "Videos",
       short: "Videos",

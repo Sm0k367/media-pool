@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { useHabitat } from "@/lib/store";
 import { createApexEngine, type ApexHandle } from "@/lib/apex-engine";
 import { createTrailerScore, type ScoreHandle } from "@/lib/trailer-score";
@@ -598,12 +599,17 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
 
 export function StudioIntroGate({ children }: { children: React.ReactNode }) {
   const { ready } = useHabitat();
-  const [show, setShow] = useState(true);
+  const pathname = usePathname() || "";
+  const skipIntro = pathname.startsWith("/admin");
+  const [show, setShow] = useState(() => !skipIntro);
   const loadId = useRef(
     typeof performance !== "undefined" ? String(performance.now()) : "load",
   );
-  // Stable callback — unstable onDone was remounting the clock and killing audio
   const handleDone = useCallback(() => setShow(false), []);
+
+  useEffect(() => {
+    if (skipIntro) setShow(false);
+  }, [skipIntro]);
 
   if (!ready) {
     return (
@@ -620,10 +626,12 @@ export function StudioIntroGate({ children }: { children: React.ReactNode }) {
 
   return (
     <>
-      {show && <StudioIntro key={loadId.current} onDone={handleDone} />}
+      {show && !skipIntro && (
+        <StudioIntro key={loadId.current} onDone={handleDone} />
+      )}
       <div
         className={
-          show
+          show && !skipIntro
             ? "pointer-events-none h-0 overflow-hidden opacity-0"
             : "opacity-100"
         }

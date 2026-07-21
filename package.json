@@ -11,7 +11,12 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "docker:build": "docker build -t media-pool .",
+    "docker:run": "docker run --rm -p 3000:3000 -e ADMIN_PASSWORD=admin media-pool"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "dependencies": {
     "@ffmpeg/ffmpeg": "^0.12.15",

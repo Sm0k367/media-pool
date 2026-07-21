@@ -1,0 +1,23 @@
+# Render Blueprint — https://render.com
+# Dashboard: New → Blueprint → connect Sm0k367/media-pool
+
+services:
+  - type: web
+    name: media-pool
+    runtime: node
+    plan: starter
+    region: oregon
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      - key: ADMIN_SECRET
+        generateValue: true
+      - key: PIXIO_API_KEY
+        sync: false
+      - key: EPIC_LOCAL_ONLY
+        value: "0"

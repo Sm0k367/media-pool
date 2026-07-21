@@ -52,6 +52,26 @@ EPIC_LOCAL_ONLY=1
 3. **Library** (`/library`) — shelves, favorites, remix, glue  
 4. **Remix** — winner DNA → fresh variants  
 
+## Admin panel (every host)
+
+- **URL:** `/admin`
+- **Env:** `ADMIN_PASSWORD` (required in production)
+- Local dev: `admin` or `epic` if password unset
+- Health probe: `/api/health` (Railway / Render / k8s)
+
+## Deploy anywhere
+
+See **[DEPLOY.md](./DEPLOY.md)** for:
+
+| Host | Config |
+|------|--------|
+| **Local Desktop** | `npm run dev` |
+| **Vercel** | `vercel.json` |
+| **Railway** | `railway.toml` + Docker |
+| **Render** | `render.yaml` |
+| **Cloudflare** | `wrangler.toml` + Docker/OpenNext |
+| **Any Docker** | `Dockerfile` · `docker-compose.yml` |
+
 ## Scripts
 
 | Command | Purpose |
@@ -60,10 +80,11 @@ EPIC_LOCAL_ONLY=1
 | `npm run build` | Production build |
 | `npm start` | Serve production build |
 | `npm run lint` | ESLint |
+| `npm run docker:build` | Build container image |
 
 ## Stack
 
-- Next.js 16 · React 19 · Tailwind 4  
+- Next.js 16 · React 19 · Tailwind 4 · `output: "standalone"`  
 - FFmpeg.wasm (client stitch)  
 - Custom WebGL2 Apex engine (no Three.js)  
 - Optional Pixio beta API (Maker Mode routing)
