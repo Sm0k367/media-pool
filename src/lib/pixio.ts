@@ -42,8 +42,14 @@ export function isMakerModeModel(m: PixioModel): boolean {
   return false;
 }
 
+/** Server-only — never import this module into client components for the key */
 function key(): string | null {
-  return process.env.PIXIO_API_KEY?.trim() || null;
+  // Keys come only from environment (host / .env.local). Never hardcode.
+  const k = process.env.PIXIO_API_KEY?.trim() || "";
+  if (!k || k === "pxio_live_your_key_here" || k.includes("your_key")) {
+    return null;
+  }
+  return k;
 }
 
 export function pixioConfigured(): boolean {

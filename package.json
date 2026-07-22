@@ -12,8 +12,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "check:secrets": "node scripts/check-no-secrets.mjs",
     "docker:build": "docker build -t media-pool .",
-    "docker:run": "docker run --rm -p 3000:3000 -e ADMIN_PASSWORD=admin media-pool"
+    "docker:run": "docker run --rm -p 3000:3000 -e ADMIN_PASSWORD=admin media-pool",
+    "prebuild": "node scripts/check-no-secrets.mjs"
   },
   "engines": {
     "node": ">=20"

@@ -102,4 +102,12 @@ URL: `https://YOUR_HOST/admin`
 - Feature flags / env redacted view
 - Links to Make · Brand · Library · health
 
+## Secrets policy (no hardcoded keys)
+
+- **Never commit** `.env.local` or real `PIXIO_API_KEY` / `ADMIN_PASSWORD` values.
+- App code only reads `process.env.*` on the **server** (API routes). Nothing secrets-related uses `NEXT_PUBLIC_`.
+- Admin dashboard shows env as **set / missing** only — never the raw value.
+- Before build: `npm run check:secrets` (also runs as `prebuild`).
+- Set secrets only in host dashboards (Vercel / Railway / Render / CF) or local `.env.local`.
+
 Never commit real passwords. Set them in the host dashboard only.

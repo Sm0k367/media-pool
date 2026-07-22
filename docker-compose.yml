@@ -6,11 +6,12 @@ services:
       - "3000:3000"
     environment:
       - NODE_ENV=production
+      # Pass secrets from your shell / .env file — never hardcode real keys here
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin}
-      - ADMIN_SECRET=${ADMIN_SECRET:-change-me}
+      - ADMIN_SECRET=${ADMIN_SECRET:-}
       - PIXIO_API_KEY=${PIXIO_API_KEY:-}
       - EPIC_LOCAL_ONLY=${EPIC_LOCAL_ONLY:-0}
-      - PIXIO_BASE_URL=${PIXIO_BASE_URL:-https://beta.pixio.myapps.ai}
+      - PIXIO_BASE_URL=${PIXIO_BASE_URL:-}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
       interval: 30s

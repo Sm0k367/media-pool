@@ -4,7 +4,11 @@ EPIC OS — MEDIA STUDIO (media-pool)
 Folder:  Desktop\epic-os
 GitHub:  https://github.com/Sm0k367/media-pool
 
-LOCAL RUN (Desktop)
+ONE-CLICK START
+  Double-click:  Desktop\epic-os\START-MEDIA-STUDIO.bat
+  Or from Desktop:  START Epic OS Media Studio.bat
+
+LOCAL RUN (manual)
   cd Desktop\epic-os
   npm install
   npm run dev

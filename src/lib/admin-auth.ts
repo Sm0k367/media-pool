@@ -10,13 +10,19 @@ import { cookies } from "next/headers";
 export const ADMIN_COOKIE = "epic_admin_session";
 const MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
 
+/** Cookie signing — never reuse PIXIO_API_KEY or other third-party keys */
 function secret(): string {
-  return (
+  const s =
     process.env.ADMIN_SECRET?.trim() ||
     process.env.ADMIN_PASSWORD?.trim() ||
-    process.env.PIXIO_API_KEY?.trim() ||
-    "epic-os-dev-admin-change-me"
-  );
+    "";
+  if (s) return s;
+  // Dev-only fallback — never a real API key
+  if (process.env.NODE_ENV !== "production") {
+    return "epic-os-dev-admin-change-me";
+  }
+  // Production without secret: still works if ADMIN_PASSWORD set (used above)
+  return "epic-os-production-misconfigured-set-ADMIN_SECRET";
 }
 
 export function adminPasswordConfigured(): boolean {
