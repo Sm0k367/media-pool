@@ -15,7 +15,7 @@ import { Badge, Button, Card, Input } from "@/components/ui";
 import { HelpDot, HelpTip } from "@/components/HelpTip";
 
 export default function SettingsPage() {
-  const { refreshPixio, pixioConfigured } = useHabitat();
+  const { refreshPixio, pixioConfigured, cloudStatus, syncCloud } = useHabitat();
   const [keys, setKeys] = useState<UserKeys | null>(null);
   const [draftKey, setDraftKey] = useState("");
   const [draftBase, setDraftBase] = useState("");
@@ -99,6 +99,17 @@ export default function SettingsPage() {
           <Badge tone={hasKey || pixioConfigured ? "good" : "default"}>
             {hasKey ? "Your key active" : pixioConfigured ? "Host key" : "Local only"}
           </Badge>
+          <Badge
+            tone={
+              cloudStatus === "cloud"
+                ? "good"
+                : cloudStatus === "error"
+                  ? "warn"
+                  : "default"
+            }
+          >
+            Cloud: {cloudStatus}
+          </Badge>
         </div>
         <h1 className="mt-3 text-2xl font-black text-white sm:text-4xl">
           Your <span className="brand-gradient-text">API key</span>
@@ -112,6 +123,36 @@ export default function SettingsPage() {
           database.
         </p>
       </section>
+
+      <Card className="space-y-3 border-orange-500/20">
+        <h2 className="text-lg font-bold text-white">Cloud library (Supabase)</h2>
+        <p className="text-xs leading-relaxed text-zinc-500">
+          Your media and Brand Kit sync to Supabase when the host has Supabase
+          env vars. Each browser gets a private anonymous cloud profile (RLS).
+          Local storage still works offline as a cache.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone={cloudStatus === "cloud" ? "good" : "default"}>
+            {cloudStatus === "cloud"
+              ? "Synced"
+              : cloudStatus === "syncing"
+                ? "Syncing…"
+                : cloudStatus === "error"
+                  ? "Schema / auth needed"
+                  : cloudStatus === "local"
+                    ? "Local only"
+                    : "Starting…"}
+          </Badge>
+          <Button
+            type="button"
+            variant="secondary"
+            className="!min-h-[40px]"
+            onClick={() => void syncCloud()}
+          >
+            Sync now
+          </Button>
+        </div>
+      </Card>
 
       <Card className="space-y-4 border-orange-500/20">
         <h2 className="text-lg font-bold text-white">Pixio (Maker Mode)</h2>

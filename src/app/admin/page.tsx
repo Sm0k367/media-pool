@@ -96,18 +96,23 @@ export default function AdminPage() {
           )}
         </div>
         <h1 className="mt-3 text-2xl font-black text-white sm:text-4xl">
-          Media Pool <span className="brand-gradient-text">control</span>
+          Owner <span className="brand-gradient-text">control</span>
         </h1>
         <p className="mt-2 max-w-xl text-sm text-zinc-400">
-          Deploy-anywhere admin panel. Works on Vercel, Railway, Render,
-          Cloudflare (Node), Docker, and local. Set{" "}
-          <code className="text-orange-200">ADMIN_PASSWORD</code> in host env.
+          <strong className="text-orange-200">You only.</strong> This panel is
+          not linked in the public studio nav. Studio users cannot sign in
+          here. Password is your{" "}
+          <code className="text-orange-200">ADMIN_PASSWORD</code> env var.
         </p>
       </section>
 
       {!authed && (
         <Card className="space-y-4 border-orange-500/20">
-          <h2 className="text-lg font-bold text-white">Sign in</h2>
+          <h2 className="text-lg font-bold text-white">Owner sign-in</h2>
+          <p className="text-xs text-zinc-500">
+            Browser login for the site operator. Wrong passwords are
+            rate-limited. Regular visitors have no access.
+          </p>
           {!session?.adminConfigured && (
             <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
               Production needs <strong>ADMIN_PASSWORD</strong> in env. Local
@@ -120,7 +125,7 @@ export default function AdminPage() {
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Admin password"
+              placeholder="Owner password"
               className="!min-h-[48px]"
             />
             {error && (
@@ -131,7 +136,7 @@ export default function AdminPage() {
               disabled={busy || !password.trim()}
               className="w-full !min-h-[48px]"
             >
-              {busy ? "Checking…" : "Enter admin"}
+              {busy ? "Checking…" : "Sign in as owner"}
             </Button>
           </form>
         </Card>
@@ -161,8 +166,12 @@ export default function AdminPage() {
                   ["Local only", deploy.localOnly ? "yes" : "no"],
                   ["Pixio", deploy.pixioConfigured ? "connected" : "off"],
                   [
+                    "Supabase",
+                    deploy.supabaseConfigured ? "configured" : "off",
+                  ],
+                  [
                     "Admin env",
-                    deploy.adminConfigured ? "set" : "dev fallback",
+                    deploy.adminConfigured ? "set (owner)" : "dev fallback",
                   ],
                   ["Uptime", `${deploy.uptimeSec ?? "—"}s`],
                   ["Region", deploy.region || "—"],

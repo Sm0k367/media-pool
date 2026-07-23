@@ -1,27 +1,32 @@
 /**
- * Deploy-anywhere admin auth.
- * Works on Vercel · Railway · Render · Docker · Cloudflare (Node runtime).
- * Env: ADMIN_PASSWORD (required for admin) · ADMIN_SECRET (optional signing key)
+ * OWNER-ONLY admin auth.
+ * Only the site operator (you) with ADMIN_PASSWORD can sign in.
+ * Regular studio users never get admin access.
+ *
+ * Env: ADMIN_PASSWORD (required in production) · ADMIN_SECRET (cookie signing)
  */
 
 import { createHmac, timingSafeEqual, randomBytes } from "crypto";
 import { cookies } from "next/headers";
+import { supabaseConfigured, supabaseServerReady } from "@/lib/supabase/env";
 
 export const ADMIN_COOKIE = "epic_admin_session";
 const MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
 
-/** Cookie signing — never reuse PIXIO_API_KEY or other third-party keys */
+/** In-memory login rate limit (per isolate; good enough for owner gate) */
+const loginHits = new Map<string, { n: number; t: number }>();
+const MAX_ATTEMPTS = 8;
+const WINDOW_MS = 15 * 60 * 1000;
+
 function secret(): string {
   const s =
     process.env.ADMIN_SECRET?.trim() ||
     process.env.ADMIN_PASSWORD?.trim() ||
     "";
   if (s) return s;
-  // Dev-only fallback — never a real API key
   if (process.env.NODE_ENV !== "production") {
     return "epic-os-dev-admin-change-me";
   }
-  // Production without secret: still works if ADMIN_PASSWORD set (used above)
   return "epic-os-production-misconfigured-set-ADMIN_SECRET";
 }
 
@@ -55,37 +60,63 @@ function safeEqual(a: string, b: string): boolean {
   }
 }
 
-/** Create signed session token */
 export function createAdminSession(): string {
   const exp = Math.floor(Date.now() / 1000) + MAX_AGE_SEC;
   const nonce = randomBytes(8).toString("hex");
-  const payload = `v1.${exp}.${nonce}`;
+  // Owner claim baked into token
+  const payload = `v1.owner.${exp}.${nonce}`;
   return `${payload}.${sign(payload)}`;
 }
 
 export function verifyAdminSession(token: string | undefined | null): boolean {
   if (!token || typeof token !== "string") return false;
   const parts = token.split(".");
-  if (parts.length !== 4) return false;
-  const [v, expStr, nonce, sig] = parts;
-  if (v !== "v1" || !expStr || !nonce || !sig) return false;
+  // v1.owner.exp.nonce.sig
+  if (parts.length !== 5) return false;
+  const [v, role, expStr, nonce, sig] = parts;
+  if (v !== "v1" || role !== "owner" || !expStr || !nonce || !sig) return false;
   const exp = Number(expStr);
   if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
-  const payload = `${v}.${expStr}.${nonce}`;
-  const expected = sign(payload);
-  return safeEqual(sig, expected);
+  const payload = `${v}.${role}.${expStr}.${nonce}`;
+  return safeEqual(sig, sign(payload));
 }
 
 export function verifyAdminPassword(password: string): boolean {
   const expected = expectedAdminPassword();
   if (!expected) {
-    // Dev convenience: if no password set, allow "admin" only in non-production
+    // Dev only — never open admin without password in production
     if (process.env.NODE_ENV !== "production") {
       return password === "admin" || password === "epic";
     }
     return false;
   }
   return safeEqual(password.trim(), expected);
+}
+
+/** Rate-limit login attempts by IP key */
+export function checkLoginRateLimit(ip: string): {
+  ok: boolean;
+  retryAfterSec?: number;
+} {
+  const key = ip || "unknown";
+  const now = Date.now();
+  const row = loginHits.get(key);
+  if (!row || now - row.t > WINDOW_MS) {
+    loginHits.set(key, { n: 1, t: now });
+    return { ok: true };
+  }
+  if (row.n >= MAX_ATTEMPTS) {
+    return {
+      ok: false,
+      retryAfterSec: Math.ceil((WINDOW_MS - (now - row.t)) / 1000),
+    };
+  }
+  row.n += 1;
+  return { ok: true };
+}
+
+export function clearLoginRateLimit(ip: string): void {
+  loginHits.delete(ip || "unknown");
 }
 
 export async function isAdminAuthenticated(): Promise<boolean> {
@@ -104,7 +135,7 @@ export function sessionCookieOptions(token: string) {
     value: token,
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "lax" as const,
+    sameSite: "strict" as const,
     path: "/",
     maxAge: MAX_AGE_SEC,
   };
@@ -116,13 +147,12 @@ export function clearSessionCookieOptions() {
     value: "",
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "lax" as const,
+    sameSite: "strict" as const,
     path: "/",
     maxAge: 0,
   };
 }
 
-/** Redacted runtime snapshot for admin dashboard */
 export function getDeploySnapshot() {
   const platform =
     process.env.VERCEL === "1"
@@ -157,6 +187,9 @@ export function getDeploySnapshot() {
     pixioConfigured: pixio,
     pixioBase: process.env.PIXIO_BASE_URL || "https://beta.pixio.myapps.ai",
     adminConfigured: adminPasswordConfigured(),
+    adminOwnerOnly: true,
+    supabaseConfigured: supabaseConfigured(),
+    supabaseServerReady: supabaseServerReady(),
     commit:
       process.env.VERCEL_GIT_COMMIT_SHA ||
       process.env.RAILWAY_GIT_COMMIT_SHA ||

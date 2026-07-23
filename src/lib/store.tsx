@@ -33,6 +33,24 @@ const LEGACY_KEYS = [
   "epic-os-media-v4",
   "epic-os-media-v3",
 ];
+const DEVICE_KEY = "epic-os-device-id";
+
+function getOrCreateDeviceId(): string {
+  if (typeof window === "undefined") return "ssr";
+  try {
+    let id = localStorage.getItem(DEVICE_KEY);
+    if (!id) {
+      id =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID().replace(/-/g, "")
+          : `d${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+      localStorage.setItem(DEVICE_KEY, id);
+    }
+    return id;
+  } catch {
+    return `d${Date.now().toString(36)}`;
+  }
+}
 
 type GenerateInput = {
   prompt: string;
@@ -57,6 +75,7 @@ type Store = {
   state: HabitatState;
   ready: boolean;
   pixioConfigured: boolean | null;
+  cloudStatus: "off" | "local" | "syncing" | "cloud" | "error";
   pixioModels: {
     id: string;
     name?: string;
@@ -64,6 +83,7 @@ type Store = {
     company?: string;
   }[];
   refreshPixio: () => Promise<void>;
+  syncCloud: () => Promise<void>;
   enter: (displayName: string) => void;
   updateBrandKit: (patch: Partial<BrandKit>) => void;
   generateMedia: (input: GenerateInput) => Promise<{
@@ -142,9 +162,14 @@ export function HabitatProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<HabitatState>(emptyHabitat);
   const [ready, setReady] = useState(false);
   const [pixioConfigured, setPixioConfigured] = useState<boolean | null>(null);
+  const [cloudStatus, setCloudStatus] = useState<
+    "off" | "local" | "syncing" | "cloud" | "error"
+  >("off");
   const [pixioModels, setPixioModels] = useState<
     { id: string; name?: string; type?: string; company?: string }[]
   >([]);
+  const cloudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipNextCloudPush = useRef(false);
 
   useEffect(() => {
     setState(load());
@@ -169,9 +194,76 @@ export function HabitatProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const pushCloud = useCallback(async (s: HabitatState) => {
+    try {
+      setCloudStatus("syncing");
+      const res = await fetch("/api/studio/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ state: s }),
+      });
+      const data = await res.json();
+      if (data.ok && data.cloud) setCloudStatus("cloud");
+      else if (data.schemaReady === false) setCloudStatus("error");
+      else if (!data.cloud) setCloudStatus("local");
+      else setCloudStatus("error");
+    } catch {
+      setCloudStatus("error");
+    }
+  }, []);
+
+  const syncCloud = useCallback(async () => {
+    try {
+      setCloudStatus("syncing");
+      const local = load();
+      const deviceId = getOrCreateDeviceId();
+      const res = await fetch("/api/studio/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId,
+          displayName: local.displayName || undefined,
+          localState: local,
+        }),
+      });
+      const data = await res.json();
+      if (!data.cloud) {
+        setCloudStatus("local");
+        return;
+      }
+      if (data.habitat) {
+        skipNextCloudPush.current = true;
+        setState(normalizeHabitat(data.habitat));
+      }
+      if (data.schemaReady === false) setCloudStatus("error");
+      else setCloudStatus("cloud");
+    } catch {
+      setCloudStatus("error");
+    }
+  }, []);
+
   useEffect(() => {
-    if (ready) void refreshPixio();
-  }, [ready, refreshPixio]);
+    if (ready) {
+      void refreshPixio();
+      void syncCloud();
+    }
+  }, [ready, refreshPixio, syncCloud]);
+
+  // Debounced cloud push after local edits
+  useEffect(() => {
+    if (!ready || cloudStatus === "off" || cloudStatus === "local") return;
+    if (skipNextCloudPush.current) {
+      skipNextCloudPush.current = false;
+      return;
+    }
+    if (cloudTimer.current) clearTimeout(cloudTimer.current);
+    cloudTimer.current = setTimeout(() => {
+      void pushCloud(state);
+    }, 2500);
+    return () => {
+      if (cloudTimer.current) clearTimeout(cloudTimer.current);
+    };
+  }, [state, ready, cloudStatus, pushCloud]);
 
   const persist = useCallback((fn: (s: HabitatState) => HabitatState) => {
     setState((prev) => fn(prev));
@@ -833,8 +925,10 @@ export function HabitatProvider({ children }: { children: ReactNode }) {
         state,
         ready,
         pixioConfigured,
+        cloudStatus,
         pixioModels,
         refreshPixio,
+        syncCloud,
         enter,
         updateBrandKit,
         generateMedia,

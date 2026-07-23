@@ -82,13 +82,7 @@ function AppShellBody({ children }: { children: React.ReactNode }) {
       match: pathname === "/settings",
       tip: "Add your own Pixio API key (stays in this browser). Generate on any host.",
     },
-    {
-      href: "/admin",
-      label: "Admin",
-      short: "Admin",
-      match: pathname === "/admin" || pathname.startsWith("/admin/"),
-      tip: "Deploy-anywhere control panel — health, env, platform status.",
-    },
+    // Admin intentionally omitted from public nav — owner-only at /admin
     {
       href: "/library?shelf=videos",
       label: "Videos",
@@ -285,9 +279,6 @@ function AppShellBody({ children }: { children: React.ReactNode }) {
           </Link>
           <Link href="/settings" className="hover:text-orange-300">
             Your API key
-          </Link>
-          <Link href="/admin" className="hover:text-zinc-300">
-            Admin
           </Link>
         </nav>
         <p className="mt-2 text-[10px] text-zinc-700">
