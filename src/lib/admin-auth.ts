@@ -8,7 +8,6 @@
 
 import { createHmac, timingSafeEqual, randomBytes } from "crypto";
 import { cookies } from "next/headers";
-import { supabaseConfigured, supabaseServerReady } from "@/lib/supabase/env";
 
 export const ADMIN_COOKIE = "epic_admin_session";
 const MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
@@ -188,8 +187,6 @@ export function getDeploySnapshot() {
     pixioBase: process.env.PIXIO_BASE_URL || "https://beta.pixio.myapps.ai",
     adminConfigured: adminPasswordConfigured(),
     adminOwnerOnly: true,
-    supabaseConfigured: supabaseConfigured(),
-    supabaseServerReady: supabaseServerReady(),
     commit:
       process.env.VERCEL_GIT_COMMIT_SHA ||
       process.env.RAILWAY_GIT_COMMIT_SHA ||

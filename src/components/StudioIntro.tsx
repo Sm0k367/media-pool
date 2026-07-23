@@ -9,16 +9,37 @@ import {
   INTRO_BEATS,
   INTRO_CHIPS,
   INTRO_WARM,
-  NARRATION_VERSION,
 } from "@/lib/narration-script";
 
 const PROMO_CACHE_KEY = "epic-os-promo-url-v1";
-const NARRATION_CACHE_KEY = `epic-os-narration-url-${NARRATION_VERSION}`;
 const DURATION = 30;
-/** Bundled spoken VO (MiniMax Speech HD) — primary on every deploy */
+/** Bundled female HD spoken VO — works offline on every device */
 const VO_STATIC = "/audio/intro-vo.mp3";
-/** Optional live stream if host has Pixio / user BYOK */
-const VO_STREAM = "/api/media/narration/stream";
+
+/**
+ * iOS / mobile: play() must start in the same synchronous turn as the user
+ * gesture. Any await before play() silently fails with no audio.
+ */
+function unlockAndPlaySpoken(el: HTMLAudioElement, src: string): Promise<void> {
+  el.pause();
+  try {
+    el.currentTime = 0;
+  } catch {
+    /* ignore */
+  }
+  // Prefer keeping existing src if already set (preloaded)
+  if (!el.src || !el.src.includes("intro-vo")) {
+    el.src = src;
+  }
+  el.muted = false;
+  el.defaultMuted = false;
+  el.volume = 1;
+  el.setAttribute("playsinline", "true");
+  el.setAttribute("webkit-playsinline", "true");
+  el.preload = "auto";
+  // Do NOT call load() before play on iOS — it can break the gesture chain
+  return el.play().then(() => undefined);
+}
 
 export function StudioIntro({ onDone }: { onDone: () => void }) {
   const { pixioConfigured } = useHabitat();
@@ -33,9 +54,8 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
 
   const [t, setT] = useState(0);
   const [canSkip, setCanSkip] = useState(false);
-  const [warmMsg, setWarmMsg] = useState("Tap to start the trailer…");
+  const [warmMsg, setWarmMsg] = useState("Tap to hear the spoken intro…");
   const [promoUrl, setPromoUrl] = useState<string | null>(null);
-  const [narrationReady, setNarrationReady] = useState(false);
   const [voStatus, setVoStatus] = useState<
     "idle" | "loading" | "ready" | "playing" | "failed"
   >("idle");
@@ -98,7 +118,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
     };
   }, []);
 
-  // Ambient idle motion before tap (no trailer clock)
+  // Ambient idle motion before tap
   useEffect(() => {
     if (armed) return;
     let alive = true;
@@ -118,99 +138,29 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
     };
   }, [armed]);
 
-  // Spoken VO: static bundled MP3 first (works on every host), then optional live forge
+  // Preload spoken MP3 (does not play — play is gesture-bound)
   useEffect(() => {
-    let cancelled = false;
-    const run = async () => {
-      setVoStatus((s) => (s === "ready" || s === "playing" ? s : "loading"));
+    setVoStatus("loading");
+    const a = voRef.current;
+    if (a) {
+      a.preload = "auto";
+      a.src = VO_STATIC;
       try {
-        // 1) Bundled spoken narration — always available
-        const head = await fetch(VO_STATIC, { method: "HEAD" });
-        if (!cancelled && head.ok) {
-          const a = voRef.current;
-          if (a) {
-            a.preload = "auto";
-            a.src = VO_STATIC;
-            a.load();
-          }
-          setNarrationReady(true);
-          setVoStatus("ready");
-          // background: warm server narration if keys exist (optional refresh)
-          void (async () => {
-            try {
-              const { apiFetch } = await import("@/lib/user-keys");
-              await apiFetch("/api/media/narration", { method: "POST" });
-            } catch {
-              /* optional */
-            }
-          })();
-          return;
-        }
-
-        // 2) Live Pixio VO via host or BYOK
-        const { apiFetch } = await import("@/lib/user-keys");
-        let j: { url?: string; generationId?: string } = {};
-        const hit = await apiFetch("/api/media/narration");
-        j = await hit.json();
-        if (!j.url) {
-          const res = await apiFetch("/api/media/narration", { method: "POST" });
-          j = await res.json();
-          if (j.generationId && !j.url) {
-            for (let i = 0; i < 30; i++) {
-              await new Promise((r) => setTimeout(r, 3000));
-              if (cancelled) return;
-              const st = await apiFetch(
-                `/api/pixio/status?id=${encodeURIComponent(j.generationId)}`,
-              );
-              const sj = await st.json();
-              if (sj.outputUrl) {
-                j.url = sj.outputUrl;
-                break;
-              }
-              if (sj.status === "failed" || sj.status === "error") break;
-            }
-          }
-        }
-
-        if (cancelled) return;
-
-        if (j.url) {
-          try {
-            localStorage.setItem(NARRATION_CACHE_KEY, j.url);
-          } catch {
-            /* ignore */
-          }
-          const a = voRef.current;
-          if (a) {
-            a.preload = "auto";
-            a.src = VO_STREAM;
-            a.load();
-          }
-          setNarrationReady(true);
-          setVoStatus("ready");
-          return;
-        }
-        setVoStatus("failed");
+        a.load();
       } catch {
-        // Still try static path
-        if (!cancelled) {
-          const a = voRef.current;
-          if (a) {
-            a.src = VO_STATIC;
-            a.load();
-            setNarrationReady(true);
-            setVoStatus("ready");
-          } else setVoStatus("failed");
-        }
+        /* ignore */
       }
-    };
-    void run();
-    return () => {
-      cancelled = true;
-    };
+    }
+    // Warm cache via fetch (helps Android/desktop; iOS still needs gesture play)
+    void fetch(VO_STATIC, { cache: "force-cache" })
+      .then((r) => {
+        if (r.ok) setVoStatus("ready");
+        else setVoStatus("ready"); // still try local path
+      })
+      .catch(() => setVoStatus("ready"));
   }, []);
 
-  // Promo underlay — use cache; only forge if missing (don’t spam Pixio every refresh)
+  // Optional promo underlay (muted video only)
   useEffect(() => {
     try {
       const cached = localStorage.getItem(PROMO_CACHE_KEY);
@@ -221,7 +171,6 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
     } catch {
       /* ignore */
     }
-
     const timer = setTimeout(() => {
       void (async () => {
         try {
@@ -230,103 +179,13 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
           if (data.url) {
             localStorage.setItem(PROMO_CACHE_KEY, data.url);
             setPromoUrl(data.url);
-          } else if (data.generationId) {
-            for (let i = 0; i < 18; i++) {
-              await new Promise((r) => setTimeout(r, 5000));
-              const st = await fetch(
-                `/api/pixio/status?id=${encodeURIComponent(data.generationId)}`,
-              );
-              const j = await st.json();
-              if (j.outputUrl) {
-                localStorage.setItem(PROMO_CACHE_KEY, j.outputUrl);
-                setPromoUrl(j.outputUrl);
-                break;
-              }
-            }
           }
         } catch {
           /* silent */
         }
       })();
-    }, 2000);
+    }, 2500);
     return () => clearTimeout(timer);
-  }, []);
-
-  const playVo = useCallback(async () => {
-    const a = voRef.current;
-    if (!a || voStarted.current) return;
-    voStarted.current = true;
-
-    const tryPlay = async (src: string) => {
-      a.pause();
-      a.currentTime = 0;
-      a.src = src;
-      a.volume = 1;
-      a.muted = false;
-      a.load();
-      // Wait until enough data so play doesn't reject silently
-      await new Promise<void>((resolve, reject) => {
-        const ok = () => {
-          a.removeEventListener("canplaythrough", ok);
-          a.removeEventListener("error", bad);
-          resolve();
-        };
-        const bad = () => {
-          a.removeEventListener("canplaythrough", ok);
-          a.removeEventListener("error", bad);
-          reject(new Error("load failed"));
-        };
-        if (a.readyState >= 3) resolve();
-        else {
-          a.addEventListener("canplaythrough", ok, { once: true });
-          a.addEventListener("error", bad, { once: true });
-          // safety timeout — try play anyway
-          window.setTimeout(() => {
-            a.removeEventListener("canplaythrough", ok);
-            a.removeEventListener("error", bad);
-            resolve();
-          }, 2500);
-        }
-      });
-      await a.play();
-    };
-
-    // Duck trailer bed hard under SPOKEN VO (primary experience)
-    scoreRef.current?.setDuck(0.1);
-    a.onended = () => {
-      scoreRef.current?.setDuck(0.55);
-    };
-    a.onerror = () => {
-      /* try next source */
-    };
-
-    const sources = [
-      VO_STATIC,
-      VO_STREAM,
-      (() => {
-        try {
-          return localStorage.getItem(NARRATION_CACHE_KEY) || "";
-        } catch {
-          return "";
-        }
-      })(),
-    ].filter(Boolean);
-
-    for (const src of sources) {
-      try {
-        await tryPlay(src);
-        setVoStatus("playing");
-        setWarmMsg("Spoken voice-over live");
-        return;
-      } catch {
-        /* next */
-      }
-    }
-
-    voStarted.current = false;
-    setVoStatus("failed");
-    setAudioError("Spoken VO blocked — allow sound, then tap again");
-    scoreRef.current?.setDuck(0.7);
   }, []);
 
   const startClock = useCallback(() => {
@@ -342,7 +201,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
       if (!clockRunning.current || doneRef.current) return;
       const elapsed = (performance.now() - startRef.current) / 1000;
       setT(Math.min(DURATION, elapsed));
-      if (elapsed >= 4) setCanSkip(true);
+      if (elapsed >= 3) setCanSkip(true);
 
       const beat =
         [...INTRO_BEATS].reverse().find((b) => elapsed >= b.t) || INTRO_BEATS[0];
@@ -373,33 +232,102 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
     rafRef.current = requestAnimationFrame(tick);
   }, [finish]);
 
+  /**
+   * MUST stay synchronous until HTMLAudioElement.play() is called.
+   * Phone browsers (especially iOS Safari) drop audio otherwise.
+   */
   const armAudio = useCallback(() => {
     if (audioOn.current) return;
     audioOn.current = true;
     setNeedTap(false);
     setArmed(true);
     setAudioError("");
+    setWarmMsg("Spoken voice-over starting…");
     cancelAnimationFrame(ambientRaf.current);
 
-    // 1) Create score inside user gesture (required by browsers)
+    // ── 1) Spoken VO first, same stack as tap (critical) ──
+    let a = voRef.current;
+    if (!a) {
+      a = new Audio();
+      voRef.current = a;
+    }
+    a.setAttribute("playsinline", "true");
+    a.setAttribute("webkit-playsinline", "true");
+    a.muted = false;
+    a.defaultMuted = false;
+    a.volume = 1;
+    if (!a.getAttribute("src") && !a.src) {
+      a.src = VO_STATIC;
+    } else if (!String(a.src || "").includes("intro-vo")) {
+      a.src = VO_STATIC;
+    }
+
+    voStarted.current = true;
+    const spokenPromise = unlockAndPlaySpoken(a, VO_STATIC);
+    a.onended = () => {
+      scoreRef.current?.setDuck(0.55);
+    };
+    a.onplaying = () => {
+      setVoStatus("playing");
+      setWarmMsg("Spoken voice-over live");
+      setAudioError("");
+    };
+    a.onerror = () => {
+      setVoStatus("failed");
+      setAudioError("Voice file error — tap again");
+    };
+
+    void spokenPromise
+      .then(() => {
+        setVoStatus("playing");
+        setWarmMsg("Spoken voice-over live");
+      })
+      .catch(() => {
+        // One more sync-style retry with a fresh element (still in microtask —
+        // may fail on strict iOS; show retry UI)
+        try {
+          const retry = new Audio(VO_STATIC);
+          retry.setAttribute("playsinline", "true");
+          retry.setAttribute("webkit-playsinline", "true");
+          retry.volume = 1;
+          retry.muted = false;
+          voRef.current = retry;
+          void retry
+            .play()
+            .then(() => {
+              setVoStatus("playing");
+              setWarmMsg("Spoken voice-over live");
+            })
+            .catch(() => {
+              voStarted.current = false;
+              setVoStatus("failed");
+              setAudioError("Tap “Hear voice” again with sound on");
+              setNeedTap(true);
+              audioOn.current = false;
+            });
+        } catch {
+          voStarted.current = false;
+          setVoStatus("failed");
+          setAudioError("Tap again with sound on");
+          setNeedTap(true);
+          audioOn.current = false;
+        }
+      });
+
+    // ── 2) Soft score bed (Web Audio) — ducked under voice ──
     const score = createTrailerScore();
     scoreRef.current = score;
-
-    // 2) SPOKEN VO first (primary), soft score bed underneath
     void (async () => {
       try {
         await score?.start();
-        // Start already ducked — VO is the star, score is bed only
-        score?.setDuck(0.1);
+        score?.setDuck(0.08);
+        window.setTimeout(() => score?.hit("tick"), 600);
       } catch {
-        setAudioError("Audio blocked — tap again or check browser sound");
+        /* score optional — spoken VO is primary */
       }
-      // Always attempt bundled spoken VO (primary) — even if HEAD still loading
-      await playVo();
-      // Soft tick after VO has a chance to start (never blast boom over first word)
-      window.setTimeout(() => score?.hit("tick"), 500);
     })();
 
+    // ── 3) Muted promo video (never blocks voice) ──
     const v = videoRef.current;
     if (v) {
       v.muted = true;
@@ -407,16 +335,49 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
     }
 
     startClock();
-  }, [playVo, startClock]);
+  }, [startClock]);
 
-  // If VO finishes forging after arm, fire it
-  useEffect(() => {
-    if (armed && narrationReady && audioOn.current && !voStarted.current) {
-      void playVo();
-    }
-  }, [armed, narrationReady, playVo]);
+  /** Explicit retry when first gesture failed (user taps again) */
+  const retryVoice = useCallback(
+    (e: React.SyntheticEvent) => {
+      e.stopPropagation();
+      audioOn.current = false;
+      voStarted.current = false;
+      setNeedTap(true);
+      setAudioError("");
+      // Next armAudio from same click:
+      audioOn.current = false;
+      // Force immediate re-arm on this gesture
+      const wasArmed = armed;
+      if (wasArmed) {
+        // Direct play on this gesture
+        const a = new Audio(VO_STATIC);
+        a.setAttribute("playsinline", "true");
+        a.setAttribute("webkit-playsinline", "true");
+        a.volume = 1;
+        a.muted = false;
+        voRef.current = a;
+        void a
+          .play()
+          .then(() => {
+            setVoStatus("playing");
+            setWarmMsg("Spoken voice-over live");
+            setNeedTap(false);
+            setAudioError("");
+            audioOn.current = true;
+            voStarted.current = true;
+          })
+          .catch(() => {
+            setAudioError("Still blocked — unmute phone & try again");
+            setVoStatus("failed");
+          });
+        return;
+      }
+      armAudio();
+    },
+    [armed, armAudio],
+  );
 
-  // Unmount only — do NOT depend on finish/onDone (that was killing audio)
   useEffect(() => {
     return () => {
       clockRunning.current = false;
@@ -445,13 +406,12 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
   const titleScale = 1 + flash * 0.04 * beat.intensity;
 
   const soundLine = (() => {
-    if (!armed) return "Tap for spoken voice-over (HD) under a soft score bed";
-    if (voStatus === "playing")
-      return "Spoken VO live · score ducked underneath";
+    if (!armed) return "Tap once — female HD voice speaks the trailer";
+    if (voStatus === "playing") return "Spoken VO live · soft score underneath";
     if (voStatus === "loading") return "Loading spoken intro…";
     if (voStatus === "ready") return "Spoken VO ready";
     if (voStatus === "failed")
-      return "VO blocked by browser — tap again with sound on";
+      return "Sound blocked — unmute phone, then tap Hear voice";
     return "Arming audio…";
   })();
 
@@ -460,20 +420,27 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
       className="fixed inset-0 z-[9999] flex h-dvh max-h-dvh flex-col overflow-hidden bg-[#050208] text-[#f5f0e8] safe-pad"
       role="dialog"
       aria-modal
-      aria-label="Epic OS Media Studio 30 second cinematic intro"
+      aria-label="Epic OS Media Studio spoken intro"
       onPointerDown={(e) => {
-        // Don’t steal clicks from Enter studio
         if ((e.target as HTMLElement).closest("[data-intro-skip]")) return;
-        armAudio();
+        if ((e.target as HTMLElement).closest("[data-intro-retry]")) return;
+        if (!audioOn.current) armAudio();
+      }}
+      onTouchStart={(e) => {
+        // Early gesture capture on some mobile browsers
+        if ((e.target as HTMLElement).closest("[data-intro-skip]")) return;
+        if ((e.target as HTMLElement).closest("[data-intro-retry]")) return;
+        if (!audioOn.current) armAudio();
       }}
     >
-      {/* Hidden SPOKEN VO — bundled MP3 primary, not the synthetic score */}
+      {/* Not display:none — iOS can refuse play() on fully hidden media */}
       <audio
         ref={voRef}
         preload="auto"
         playsInline
         src={VO_STATIC}
-        className="hidden"
+        className="pointer-events-none fixed left-0 top-0 h-px w-px opacity-0"
+        controls={false}
       />
 
       <canvas
@@ -487,7 +454,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
           ref={videoRef}
           src={promoUrl}
           className={`absolute inset-0 h-full w-full object-cover mix-blend-screen transition-opacity duration-1000 ${
-            videoReady ? "opacity-24" : "opacity-0"
+            videoReady ? "opacity-20" : "opacity-0"
           }`}
           muted
           playsInline
@@ -524,16 +491,40 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
       <div className="pointer-events-none absolute bottom-[max(0.75rem,var(--safe-bottom))] right-3 h-8 w-8 border-b-2 border-r-2 border-orange-400/70 sm:bottom-5 sm:right-5 sm:h-12 sm:w-12" />
 
       {needTap && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]">
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]">
           <button
             type="button"
+            data-intro-retry
             onClick={(e) => {
               e.stopPropagation();
               armAudio();
             }}
-            className="max-w-[min(100%,22rem)] animate-pulse rounded-full border border-orange-400/80 bg-gradient-to-r from-orange-600/50 to-purple-600/50 px-6 py-4 text-center text-xs font-black uppercase tracking-[0.15em] text-orange-50 shadow-[0_0_60px_rgba(255,107,44,0.55)] backdrop-blur-md touch-manipulation sm:px-10 sm:py-5 sm:text-sm sm:tracking-[0.22em]"
+            onTouchEnd={(e) => {
+              // Ensure iOS fires with user activation
+              e.preventDefault();
+              e.stopPropagation();
+              armAudio();
+            }}
+            className="max-w-[min(100%,22rem)] rounded-full border border-orange-400/90 bg-gradient-to-r from-orange-600/60 to-purple-600/55 px-7 py-5 text-center text-sm font-black uppercase tracking-[0.12em] text-orange-50 shadow-[0_0_60px_rgba(255,107,44,0.55)] backdrop-blur-md touch-manipulation active:scale-[0.98] sm:px-10 sm:py-5 sm:text-base sm:tracking-[0.18em]"
           >
-            ▶ Tap for spoken intro
+            ▶ Tap to hear spoken intro
+          </button>
+        </div>
+      )}
+
+      {armed && voStatus === "failed" && (
+        <div className="absolute inset-x-0 bottom-[max(5rem,calc(var(--safe-bottom)+4rem))] z-40 flex justify-center px-4">
+          <button
+            type="button"
+            data-intro-retry
+            onClick={retryVoice}
+            onTouchEnd={(e) => {
+              e.preventDefault();
+              retryVoice(e);
+            }}
+            className="min-h-[48px] rounded-full border border-amber-400/70 bg-amber-600/40 px-6 py-3 text-xs font-black uppercase tracking-wider text-amber-50 touch-manipulation"
+          >
+            Hear voice again
           </button>
         </div>
       )}
@@ -551,7 +542,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
               Apex · WebGL2 · HD VO
             </div>
             <div className="text-xs font-semibold text-zinc-400 sm:text-sm">
-              Epic OS · 30s trailer
+              Epic OS · spoken trailer
             </div>
           </div>
         </div>
@@ -562,7 +553,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
 
         <h1
           key={armed ? beat.title : "WAIT"}
-          className="max-w-5xl px-1 text-3xl font-black tracking-tight sm:text-5xl md:text-7xl lg:text-8xl"
+          className="max-w-5xl px-1 text-[clamp(1.75rem,8vw,5.5rem)] font-black tracking-tight leading-[1.05]"
           style={{
             animation: "fadeUp 0.45s ease-out",
             transform: `scale(${titleScale})`,
@@ -575,7 +566,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
         </h1>
         <p
           key={armed ? beat.line : "wait-line"}
-          className="mt-3 max-w-2xl px-1 text-base font-semibold text-zinc-100 sm:mt-5 sm:text-xl md:text-2xl"
+          className="mt-3 max-w-2xl px-1 text-[clamp(0.95rem,3.5vw,1.5rem)] font-semibold text-zinc-100"
           style={{
             animation: "fadeUp 0.55s ease-out",
             textShadow: "0 0 24px rgba(255,140,60,0.25)",
@@ -583,7 +574,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
         >
           {armed
             ? beat.line
-            : "Press play — human HD voice speaks the trailer"}
+            : "One tap — natural female voice speaks the trailer"}
         </p>
 
         <div className="mt-6 flex max-w-full flex-wrap justify-center gap-1.5 sm:mt-10 sm:gap-2">
@@ -611,7 +602,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
         <div className="mt-8 w-full max-w-xl sm:mt-12">
           <div className="mb-2 flex justify-between gap-2 text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500 sm:text-[11px] sm:tracking-[0.15em]">
             <span className="min-w-0 truncate text-orange-200/80">
-              {armed ? warmMsg : "Waiting for you to press play…"}
+              {armed ? warmMsg : "Waiting for your tap…"}
             </span>
             <span className="shrink-0 tabular-nums text-orange-100">
               {armed ? `${Math.ceil(Math.max(0, DURATION - t))}s` : "30s"}
@@ -650,7 +641,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
       </div>
 
       <div className="relative z-10 shrink-0 border-t border-white/5 px-3 py-2 text-center text-[9px] tracking-wide text-zinc-500 sm:px-4 sm:py-3 sm:text-[10px]">
-        Apex · soundtrack · HD VO · Epic Tech AI · @Sm0ken42O
+        Apex · spoken HD VO · Epic Tech AI · @Sm0ken42O
       </div>
     </div>
   );
@@ -679,14 +670,13 @@ export function StudioIntroGate({ children }: { children: React.ReactNode }) {
     if (skipIntro) setShow(false);
   }, [skipIntro]);
 
-  // Legal / settings / admin: never block on habitat or show dark “soundtrack” splash
   if (!ready && !skipIntro) {
     return (
       <div className="grid min-h-screen place-items-center bg-[#050208] text-zinc-500">
-        <div className="text-center">
+        <div className="text-center px-4">
           <div className="mx-auto mb-3 h-14 w-14 animate-pulse rounded-2xl bg-gradient-to-br from-[#ffc14a] via-[#ff6b2c] to-[#9b7bb8]" />
           <p className="text-sm font-semibold tracking-wide">
-            Apex ignition · loading spoken intro…
+            Loading studio…
           </p>
         </div>
       </div>

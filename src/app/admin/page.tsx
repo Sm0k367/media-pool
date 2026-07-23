@@ -166,10 +166,6 @@ export default function AdminPage() {
                   ["Local only", deploy.localOnly ? "yes" : "no"],
                   ["Pixio", deploy.pixioConfigured ? "connected" : "off"],
                   [
-                    "Supabase",
-                    deploy.supabaseConfigured ? "configured" : "off",
-                  ],
-                  [
                     "Admin env",
                     deploy.adminConfigured ? "set (owner)" : "dev fallback",
                   ],

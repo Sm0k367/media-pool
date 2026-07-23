@@ -7,8 +7,6 @@ import {
   sessionCookieOptions,
   verifyAdminPassword,
 } from "@/lib/admin-auth";
-import { adminAudit } from "@/lib/supabase/db";
-
 function clientIp(req: Request): string {
   return (
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
@@ -20,17 +18,10 @@ function clientIp(req: Request): string {
 /** Owner-only admin login — regular users cannot authenticate */
 export async function POST(req: Request) {
   const ip = clientIp(req);
-  const ua = req.headers.get("user-agent");
 
   try {
     const limit = checkLoginRateLimit(ip);
     if (!limit.ok) {
-      void adminAudit({
-        action: "admin_login_rate_limited",
-        ok: false,
-        ip,
-        userAgent: ua,
-      });
       return NextResponse.json(
         {
           ok: false,
@@ -64,12 +55,6 @@ export async function POST(req: Request) {
     }
 
     if (!verifyAdminPassword(password)) {
-      void adminAudit({
-        action: "admin_login_failed",
-        ok: false,
-        ip,
-        userAgent: ua,
-      });
       // Constant-ish delay against brute force
       await new Promise((r) => setTimeout(r, 400 + Math.random() * 400));
       return NextResponse.json(
@@ -93,12 +78,6 @@ export async function POST(req: Request) {
       sameSite: opts.sameSite,
       path: opts.path,
       maxAge: opts.maxAge,
-    });
-    void adminAudit({
-      action: "admin_login_ok",
-      ok: true,
-      ip,
-      userAgent: ua,
     });
     return res;
   } catch (e) {

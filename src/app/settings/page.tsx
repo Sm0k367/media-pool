@@ -14,17 +14,8 @@ import { useHabitat } from "@/lib/store";
 import { Badge, Button, Card, Input } from "@/components/ui";
 import { HelpDot, HelpTip } from "@/components/HelpTip";
 
-type SetupReport = {
-  ready?: boolean;
-  projectRef?: string | null;
-  sqlEditor?: string | null;
-  authProviders?: string | null;
-  nextSteps?: string[];
-  checks?: Record<string, { ok: boolean; detail: string; action?: string }>;
-};
-
 export default function SettingsPage() {
-  const { refreshPixio, pixioConfigured, cloudStatus, syncCloud } = useHabitat();
+  const { refreshPixio, pixioConfigured } = useHabitat();
   const [keys, setKeys] = useState<UserKeys | null>(null);
   const [draftKey, setDraftKey] = useState("");
   const [draftBase, setDraftBase] = useState("");
@@ -32,7 +23,6 @@ export default function SettingsPage() {
   const [showKey, setShowKey] = useState(false);
   const [status, setStatus] = useState("");
   const [testing, setTesting] = useState(false);
-  const [setup, setSetup] = useState<SetupReport | null>(null);
 
   useEffect(() => {
     const k = loadUserKeys();
@@ -41,17 +31,6 @@ export default function SettingsPage() {
     setPrefer(k.preferUserKey);
     // never prefill full key in the input for security — show mask only
   }, []);
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        const r = await fetch("/api/studio/setup");
-        setSetup(await r.json());
-      } catch {
-        setSetup(null);
-      }
-    })();
-  }, [cloudStatus]);
 
   function save() {
     const next = saveUserKeys({
@@ -120,17 +99,6 @@ export default function SettingsPage() {
           <Badge tone={hasKey || pixioConfigured ? "good" : "default"}>
             {hasKey ? "Your key active" : pixioConfigured ? "Host key" : "Local only"}
           </Badge>
-          <Badge
-            tone={
-              cloudStatus === "cloud"
-                ? "good"
-                : cloudStatus === "error"
-                  ? "warn"
-                  : "default"
-            }
-          >
-            Cloud: {cloudStatus}
-          </Badge>
         </div>
         <h1 className="mt-3 text-2xl font-black text-white sm:text-4xl">
           Your <span className="brand-gradient-text">API key</span>
@@ -141,88 +109,9 @@ export default function SettingsPage() {
           Railway, local…). The key stays in{" "}
           <strong className="text-zinc-200">your browser</strong> and is only
           sent over HTTPS to this app’s API routes — we never write it to our
-          database.
+          database. Library data stays in your browser.
         </p>
       </section>
-
-      <Card className="space-y-3 border-orange-500/20">
-        <h2 className="text-lg font-bold text-white">Cloud library (Supabase)</h2>
-        <p className="text-xs leading-relaxed text-zinc-500">
-          Media + Brand Kit sync to Supabase. Private per browser (anonymous
-          auth or service-role device). Local storage remains offline cache.
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge
-            tone={
-              setup?.ready || cloudStatus === "cloud" ? "good" : "default"
-            }
-          >
-            {setup?.ready
-              ? "Cloud ready"
-              : cloudStatus === "cloud"
-                ? "Synced"
-                : cloudStatus === "syncing"
-                  ? "Syncing…"
-                  : cloudStatus === "error"
-                    ? "Needs setup"
-                    : cloudStatus === "local"
-                      ? "Local only"
-                      : "Checking…"}
-          </Badge>
-          <Button
-            type="button"
-            variant="secondary"
-            className="!min-h-[40px]"
-            onClick={() => void syncCloud()}
-          >
-            Sync now
-          </Button>
-          {setup?.sqlEditor && (
-            <a
-              href={setup.sqlEditor}
-              target="_blank"
-              rel="noreferrer"
-              className="text-xs font-semibold text-orange-300 underline"
-            >
-              Open SQL Editor
-            </a>
-          )}
-          {setup?.authProviders && (
-            <a
-              href={setup.authProviders}
-              target="_blank"
-              rel="noreferrer"
-              className="text-xs font-semibold text-orange-300 underline"
-            >
-              Auth providers
-            </a>
-          )}
-        </div>
-        {setup?.checks && (
-          <ul className="space-y-1 text-xs text-zinc-400">
-            {Object.entries(setup.checks).map(([k, v]) => (
-              <li key={k} className="flex gap-2">
-                <span className={v.ok ? "text-emerald-400" : "text-amber-300"}>
-                  {v.ok ? "✓" : "○"}
-                </span>
-                <span>
-                  <span className="text-zinc-500">{k}:</span> {v.detail}
-                  {v.action ? (
-                    <span className="block text-amber-200/90">{v.action}</span>
-                  ) : null}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {setup?.nextSteps && setup.nextSteps.length > 0 && !setup.ready && (
-          <ol className="list-decimal space-y-1 pl-4 text-xs text-zinc-300">
-            {setup.nextSteps.map((s) => (
-              <li key={s}>{s}</li>
-            ))}
-          </ol>
-        )}
-      </Card>
 
       <Card className="space-y-4 border-orange-500/20">
         <h2 className="text-lg font-bold text-white">Pixio (Maker Mode)</h2>
