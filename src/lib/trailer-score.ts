@@ -322,9 +322,9 @@ export function createTrailerScore(): ScoreHandle | null {
       applyMasterGain(0.2);
     },
     setDuck(amount: number) {
-      // Keep soundtrack audible under VO (was ducking too hard)
-      duck = Math.max(0.42, Math.min(1, amount));
-      applyMasterGain(0.18);
+      // Soft bed under spoken VO — allow near-silent duck (0.05–1)
+      duck = Math.max(0.05, Math.min(1, amount));
+      applyMasterGain(0.12);
     },
     isAlive: () => alive,
   };

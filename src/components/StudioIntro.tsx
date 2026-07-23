@@ -262,14 +262,39 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
       a.currentTime = 0;
       a.src = src;
       a.volume = 1;
+      a.muted = false;
       a.load();
+      // Wait until enough data so play doesn't reject silently
+      await new Promise<void>((resolve, reject) => {
+        const ok = () => {
+          a.removeEventListener("canplaythrough", ok);
+          a.removeEventListener("error", bad);
+          resolve();
+        };
+        const bad = () => {
+          a.removeEventListener("canplaythrough", ok);
+          a.removeEventListener("error", bad);
+          reject(new Error("load failed"));
+        };
+        if (a.readyState >= 3) resolve();
+        else {
+          a.addEventListener("canplaythrough", ok, { once: true });
+          a.addEventListener("error", bad, { once: true });
+          // safety timeout — try play anyway
+          window.setTimeout(() => {
+            a.removeEventListener("canplaythrough", ok);
+            a.removeEventListener("error", bad);
+            resolve();
+          }, 2500);
+        }
+      });
       await a.play();
     };
 
-    // Duck trailer bed under SPOKEN VO (primary experience)
-    scoreRef.current?.setDuck(0.22);
+    // Duck trailer bed hard under SPOKEN VO (primary experience)
+    scoreRef.current?.setDuck(0.1);
     a.onended = () => {
-      scoreRef.current?.setDuck(1);
+      scoreRef.current?.setDuck(0.55);
     };
     a.onerror = () => {
       /* try next source */
@@ -291,6 +316,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
       try {
         await tryPlay(src);
         setVoStatus("playing");
+        setWarmMsg("Spoken voice-over live");
         return;
       } catch {
         /* next */
@@ -300,7 +326,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
     voStarted.current = false;
     setVoStatus("failed");
     setAudioError("Spoken VO blocked — allow sound, then tap again");
-    scoreRef.current?.setDuck(1);
+    scoreRef.current?.setDuck(0.7);
   }, []);
 
   const startClock = useCallback(() => {
@@ -359,21 +385,19 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
     const score = createTrailerScore();
     scoreRef.current = score;
 
-    // 2) Start score + VO + trailer clock together
+    // 2) SPOKEN VO first (primary), soft score bed underneath
     void (async () => {
       try {
         await score?.start();
-        score?.hit("boom");
+        // Start already ducked — VO is the star, score is bed only
+        score?.setDuck(0.1);
       } catch {
-        setAudioError("Score blocked — tap again or check browser sound");
+        setAudioError("Audio blocked — tap again or check browser sound");
       }
-      // VO alongside score
-      if (narrationReady || voRef.current?.src) {
-        await playVo();
-      } else {
-        // Still loading — play when ready (see effect below)
-        setVoStatus((s) => (s === "playing" ? s : "loading"));
-      }
+      // Always attempt bundled spoken VO (primary) — even if HEAD still loading
+      await playVo();
+      // Soft tick after VO has a chance to start (never blast boom over first word)
+      window.setTimeout(() => score?.hit("tick"), 500);
     })();
 
     const v = videoRef.current;
@@ -383,7 +407,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
     }
 
     startClock();
-  }, [narrationReady, playVo, startClock]);
+  }, [playVo, startClock]);
 
   // If VO finishes forging after arm, fire it
   useEffect(() => {
@@ -443,8 +467,14 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
         armAudio();
       }}
     >
-      {/* Hidden VO element — same-origin stream when ready */}
-      <audio ref={voRef} preload="auto" playsInline className="hidden" />
+      {/* Hidden SPOKEN VO — bundled MP3 primary, not the synthetic score */}
+      <audio
+        ref={voRef}
+        preload="auto"
+        playsInline
+        src={VO_STATIC}
+        className="hidden"
+      />
 
       <canvas
         ref={canvasRef}
@@ -635,6 +665,10 @@ export function StudioIntroGate({ children }: { children: React.ReactNode }) {
     pathname.startsWith("/terms") ||
     pathname.startsWith("/aup") ||
     pathname.startsWith("/settings");
+  const legalShell =
+    pathname.startsWith("/privacy") ||
+    pathname.startsWith("/terms") ||
+    pathname.startsWith("/aup");
   const [show, setShow] = useState(() => !skipIntro);
   const loadId = useRef(
     typeof performance !== "undefined" ? String(performance.now()) : "load",
@@ -645,15 +679,30 @@ export function StudioIntroGate({ children }: { children: React.ReactNode }) {
     if (skipIntro) setShow(false);
   }, [skipIntro]);
 
-  if (!ready) {
+  // Legal / settings / admin: never block on habitat or show dark “soundtrack” splash
+  if (!ready && !skipIntro) {
     return (
       <div className="grid min-h-screen place-items-center bg-[#050208] text-zinc-500">
         <div className="text-center">
           <div className="mx-auto mb-3 h-14 w-14 animate-pulse rounded-2xl bg-gradient-to-br from-[#ffc14a] via-[#ff6b2c] to-[#9b7bb8]" />
           <p className="text-sm font-semibold tracking-wide">
-            Apex ignition · loading soundtrack…
+            Apex ignition · loading spoken intro…
           </p>
         </div>
+      </div>
+    );
+  }
+
+  if (!ready && skipIntro) {
+    return (
+      <div
+        className={
+          legalShell
+            ? "grid min-h-screen place-items-center bg-white text-zinc-500"
+            : "grid min-h-screen place-items-center bg-[#050208] text-zinc-500"
+        }
+      >
+        <p className="text-sm font-medium">Loading…</p>
       </div>
     );
   }

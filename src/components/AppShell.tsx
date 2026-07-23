@@ -27,6 +27,23 @@ function AppShellBody({ children }: { children: React.ReactNode }) {
   const { state, ready, pixioConfigured } = useHabitat();
   const counts = shelfCounts(state.media);
   const shelf = search.get("shelf");
+  const bareLegal =
+    pathname.startsWith("/privacy") ||
+    pathname.startsWith("/terms") ||
+    pathname.startsWith("/aup");
+
+  // Full white pages for Privacy / Terms / AUP (no dark studio chrome)
+  if (bareLegal) {
+    return (
+      <div className="min-h-dvh bg-zinc-100 text-zinc-900">
+        <main className="mx-auto w-full max-w-3xl px-3 py-6 sm:px-5 sm:py-10">
+          {ready ? children : (
+            <div className="py-16 text-center text-sm text-zinc-500">Loading…</div>
+          )}
+        </main>
+      </div>
+    );
+  }
 
   if (!ready) {
     return (

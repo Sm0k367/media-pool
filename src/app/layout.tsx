@@ -53,6 +53,7 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full min-h-dvh">
+        <link rel="preload" href="/audio/intro-vo.mp3" as="audio" type="audio/mpeg" />
         <HabitatProvider>
           <StudioIntroGate>
             <AppShell>{children}</AppShell>
