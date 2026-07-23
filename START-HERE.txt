@@ -1,8 +1,9 @@
 EPIC OS — MEDIA STUDIO (media-pool)
 ===================================
 
-Folder:  Desktop\epic-os
+Live:    https://media-pool.vercel.app
 GitHub:  https://github.com/Sm0k367/media-pool
+Folder:  Desktop\epic-os
 
 ONE-CLICK START
   Double-click:  Desktop\epic-os\START-MEDIA-STUDIO.bat
@@ -13,21 +14,30 @@ LOCAL RUN (manual)
   npm install
   npm run dev
   → http://localhost:3000
-  → Admin: http://localhost:3000/admin  (password: admin or epic if unset)
+  → Make:     /media
+  → Library:  /library
+  → API keys: /settings
+  → Admin:    /admin  (OWNER ONLY — set ADMIN_PASSWORD in prod)
+              local dev: admin or epic if password unset
 
 FULLY LOCAL (default)
 - Images, Brand Kit, Remix, Week Pack, Library, stitch
-- No API keys required · data in localStorage
+- Spoken HD intro (female VO) — tap once on phone/desktop
+- No API keys required · data in browser localStorage
 
-OPTIONAL PIXIO
-  copy .env.example → .env.local
-  PIXIO_API_KEY=pxio_live_...
-  ADMIN_PASSWORD=your-admin-secret
+OPTIONAL PIXIO (Maker Mode video/music/HD voice)
+  Settings page → paste your key (stays in THIS browser)
+  OR .env.local:  PIXIO_API_KEY=...
+                  ADMIN_PASSWORD=your-owner-secret
 
-DEPLOY (Vercel / Railway / Render / Cloudflare / Docker)
-  See DEPLOY.md
-  Health: /api/health
-  Admin:  /admin  (set ADMIN_PASSWORD on host)
+DEPLOY
+  See DEPLOY.md  ·  Health: /api/health
+  Vercel / Railway / Render / Docker / local
 
-NAV
-  Make · Brand Kit · Library · Admin · Remix · Week Pack
+LEGAL
+  /privacy  /terms  /aup
+
+SUPABASE
+  Optional repo tooling only (supabase/) — NOT in the studio UI.
+
+Epic Tech AI · @Sm0ken42O · creative chaos, production fire.
