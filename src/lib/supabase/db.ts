@@ -1,5 +1,7 @@
 /**
- * Database operations — RLS via user access token, optional service role for admin.
+ * Database operations.
+ * Path A: user access token (anonymous/email auth + RLS)
+ * Path B: service role + device_id (server-only, no anon provider needed)
  */
 
 import type { HabitatState, MediaItem } from "@/lib/types";
@@ -16,9 +18,14 @@ export type ProfileRow = {
   updated_at: string;
 };
 
-function clientFor(accessToken?: string | null): SupabaseClient | null {
+function userClient(accessToken?: string | null): SupabaseClient | null {
   if (accessToken) return createUserClient(accessToken);
-  return getServiceSupabase();
+  return null;
+}
+
+/** Prefer user JWT; fall back to service role (bypasses RLS). */
+function clientFor(accessToken?: string | null): SupabaseClient | null {
+  return userClient(accessToken) || getServiceSupabase();
 }
 
 export async function ensureProfileForUser(
@@ -29,11 +36,16 @@ export async function ensureProfileForUser(
   const sb = createUserClient(accessToken);
   if (!sb) return null;
 
-  const { data: existing } = await sb
+  const { data: existing, error: selErr } = await sb
     .from("profiles")
     .select("*")
     .eq("auth_user_id", userId)
     .maybeSingle();
+
+  if (selErr) {
+    console.error("[db] ensureProfile select", selErr.message);
+    return null;
+  }
 
   if (existing) {
     const patch: Record<string, unknown> = {};
@@ -72,9 +84,53 @@ export async function ensureProfileForUser(
   return created as ProfileRow;
 }
 
+/** Service-role path: profile keyed by device_id (no Supabase Auth required) */
+export async function ensureProfileForDevice(
+  deviceId: string,
+  displayName?: string,
+): Promise<ProfileRow | null> {
+  const sb = getServiceSupabase();
+  if (!sb || !deviceId) return null;
+
+  const { data: existing } = await sb
+    .from("profiles")
+    .select("*")
+    .eq("device_id", deviceId)
+    .maybeSingle();
+
+  if (existing) {
+    if (displayName && displayName !== existing.display_name) {
+      const { data: updated } = await sb
+        .from("profiles")
+        .update({ display_name: displayName, onboarded: true })
+        .eq("id", existing.id)
+        .select("*")
+        .single();
+      return (updated as ProfileRow) || (existing as ProfileRow);
+    }
+    return existing as ProfileRow;
+  }
+
+  const { data: created, error } = await sb
+    .from("profiles")
+    .insert({
+      device_id: deviceId,
+      display_name: displayName?.trim() || "Creator",
+      onboarded: !!displayName,
+    })
+    .select("*")
+    .single();
+
+  if (error) {
+    console.error("[db] ensureProfileForDevice", error.message);
+    return null;
+  }
+  return created as ProfileRow;
+}
+
 export async function pullHabitat(
-  accessToken: string,
   profileId: string,
+  accessToken?: string | null,
 ): Promise<{
   state: Partial<HabitatState> | null;
   media: MediaItem[];
@@ -82,19 +138,23 @@ export async function pullHabitat(
   const sb = clientFor(accessToken);
   if (!sb) return null;
 
-  const [{ data: habitat }, { data: mediaRows }] = await Promise.all([
-    sb
-      .from("habitats")
-      .select("state,version")
-      .eq("profile_id", profileId)
-      .maybeSingle(),
-    sb
-      .from("media_items")
-      .select("payload")
-      .eq("profile_id", profileId)
-      .order("created_at", { ascending: false })
-      .limit(500),
-  ]);
+  const [{ data: habitat, error: hErr }, { data: mediaRows, error: mErr }] =
+    await Promise.all([
+      sb
+        .from("habitats")
+        .select("state,version")
+        .eq("profile_id", profileId)
+        .maybeSingle(),
+      sb
+        .from("media_items")
+        .select("payload")
+        .eq("profile_id", profileId)
+        .order("created_at", { ascending: false })
+        .limit(500),
+    ]);
+
+  if (hErr) console.error("[db] pull habitat", hErr.message);
+  if (mErr) console.error("[db] pull media", mErr.message);
 
   const media = (mediaRows || [])
     .map((r) => r.payload as MediaItem)
@@ -107,9 +167,9 @@ export async function pullHabitat(
 }
 
 export async function pushHabitat(
-  accessToken: string,
   profileId: string,
   state: HabitatState,
+  accessToken?: string | null,
 ): Promise<boolean> {
   const sb = clientFor(accessToken);
   if (!sb) return false;
@@ -157,9 +217,9 @@ export async function pushHabitat(
 }
 
 export async function upsertMediaItems(
-  accessToken: string,
   profileId: string,
   items: MediaItem[],
+  accessToken?: string | null,
 ): Promise<boolean> {
   const sb = clientFor(accessToken);
   if (!sb || !items.length) return !!sb;
@@ -216,7 +276,7 @@ export async function adminDbStats(): Promise<
     return {
       configured: true,
       serviceRole: false,
-      note: "Using publishable key + RLS (add service_role for admin stats)",
+      note: "Add SUPABASE_SERVICE_ROLE_KEY for live counts",
       profiles: 0,
       media: 0,
       audits: 0,

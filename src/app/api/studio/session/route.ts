@@ -10,11 +10,12 @@ import {
   mintDeviceToken,
 } from "@/lib/supabase/device";
 import {
+  ensureProfileForDevice,
   ensureProfileForUser,
   pullHabitat,
 } from "@/lib/supabase/db";
-import { createAnonClient } from "@/lib/supabase/server";
-import { supabaseConfigured } from "@/lib/supabase/env";
+import { createAnonClient, getServiceSupabase } from "@/lib/supabase/server";
+import { supabaseConfigured, supabaseServiceKey } from "@/lib/supabase/env";
 import { normalizeHabitat } from "@/lib/seed";
 import type { HabitatState, MediaItem } from "@/lib/types";
 
@@ -37,6 +38,17 @@ function mergeMedia(local: MediaItem[], remote: MediaItem[]): MediaItem[] {
   );
 }
 
+function applyDeviceCookie(res: NextResponse, deviceId: string) {
+  const dev = deviceCookieOptions(mintDeviceToken(deviceId));
+  res.cookies.set(dev.name, dev.value, {
+    httpOnly: dev.httpOnly,
+    secure: dev.secure,
+    sameSite: dev.sameSite,
+    path: dev.path,
+    maxAge: dev.maxAge,
+  });
+}
+
 function applySessionCookies(
   res: NextResponse,
   session: SbSessionBlob,
@@ -50,17 +62,10 @@ function applySessionCookies(
     path: sb.path,
     maxAge: sb.maxAge,
   });
-  const dev = deviceCookieOptions(mintDeviceToken(deviceId));
-  res.cookies.set(dev.name, dev.value, {
-    httpOnly: dev.httpOnly,
-    secure: dev.secure,
-    sameSite: dev.sameSite,
-    path: dev.path,
-    maxAge: dev.maxAge,
-  });
+  applyDeviceCookie(res, deviceId);
 }
 
-/** Establish anonymous Supabase auth + optional pull */
+/** Establish cloud session: prefer service-role device path, else anonymous auth */
 export async function POST(req: Request) {
   try {
     const body = (await req.json().catch(() => ({}))) as {
@@ -77,20 +82,74 @@ export async function POST(req: Request) {
       const res = NextResponse.json({
         ok: true,
         cloud: false,
+        mode: "local",
         deviceId,
         message: "Local only — Supabase env not set",
       });
-      const dev = deviceCookieOptions(mintDeviceToken(deviceId));
-      res.cookies.set(dev.name, dev.value, {
-        httpOnly: dev.httpOnly,
-        secure: dev.secure,
-        sameSite: dev.sameSite,
-        path: dev.path,
-        maxAge: dev.maxAge,
-      });
+      applyDeviceCookie(res, deviceId);
       return res;
     }
 
+    // ── Path B: service role + device_id (works without Anonymous auth) ──
+    if (getServiceSupabase()) {
+      const profile = await ensureProfileForDevice(
+        deviceId,
+        body.displayName,
+      );
+      if (!profile) {
+        const res = NextResponse.json({
+          ok: true,
+          cloud: true,
+          mode: "service",
+          schemaReady: false,
+          deviceId,
+          message:
+            "Service role OK — run SQL migration to create tables",
+        });
+        applyDeviceCookie(res, deviceId);
+        return res;
+      }
+
+      const remote = await pullHabitat(profile.id, null);
+      const localMedia = Array.isArray(body.localState?.media)
+        ? body.localState!.media!
+        : [];
+      const mergedMedia = mergeMedia(localMedia, remote?.media || []);
+
+      let habitat: HabitatState | null = null;
+      if (remote?.state || body.localState) {
+        habitat = normalizeHabitat({
+          ...(body.localState || {}),
+          ...(remote?.state || {}),
+          media: mergedMedia,
+          displayName:
+            body.displayName ||
+            remote?.state?.displayName ||
+            body.localState?.displayName ||
+            profile.display_name,
+          onboarded:
+            body.localState?.onboarded ||
+            remote?.state?.onboarded ||
+            profile.onboarded,
+        });
+      }
+
+      const res = NextResponse.json({
+        ok: true,
+        cloud: true,
+        mode: "service",
+        schemaReady: true,
+        deviceId,
+        profileId: profile.id,
+        displayName: profile.display_name,
+        habitat,
+        mediaCount: mergedMedia.length,
+      });
+      applyDeviceCookie(res, deviceId);
+      return res;
+    }
+
+    // ── Path A: anonymous Supabase Auth + RLS ──
     const sb = createAnonClient();
     if (!sb) {
       return NextResponse.json(
@@ -104,7 +163,6 @@ export async function POST(req: Request) {
     let userId = session?.user_id;
     let refreshToken = session?.refresh_token;
 
-    // Refresh or create anonymous session
     if (accessToken && refreshToken) {
       const { data, error } = await sb.auth.setSession({
         access_token: accessToken,
@@ -135,9 +193,11 @@ export async function POST(req: Request) {
           {
             ok: false,
             cloud: false,
+            mode: "anon",
             error:
               error?.message ||
-              "Anonymous sign-in failed. Enable Anonymous provider in Supabase Auth → Providers.",
+              "Anonymous sign-in failed. Enable Anonymous in Auth → Providers, or set SUPABASE_SERVICE_ROLE_KEY.",
+            setup: "/api/studio/setup",
           },
           { status: 503 },
         );
@@ -168,17 +228,19 @@ export async function POST(req: Request) {
       const res = NextResponse.json({
         ok: true,
         cloud: true,
+        mode: "anon",
         schemaReady: false,
         deviceId,
         userId,
         message:
           "Auth OK — run SQL migration in Supabase SQL Editor to create tables",
+        setup: "/api/studio/setup",
       });
       applySessionCookies(res, session, deviceId);
       return res;
     }
 
-    const remote = await pullHabitat(accessToken, profile.id);
+    const remote = await pullHabitat(profile.id, accessToken);
     const localMedia = Array.isArray(body.localState?.media)
       ? body.localState!.media!
       : [];
@@ -205,6 +267,7 @@ export async function POST(req: Request) {
     const res = NextResponse.json({
       ok: true,
       cloud: true,
+      mode: "anon",
       schemaReady: true,
       deviceId,
       userId,
@@ -228,9 +291,11 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     cloud: supabaseConfigured(),
+    hasServiceRole: !!supabaseServiceKey(),
     signedIn: !!session,
     userId: session?.user_id
       ? `${session.user_id.slice(0, 8)}…`
       : null,
+    setup: "/api/studio/setup",
   });
 }

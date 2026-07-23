@@ -5,24 +5,52 @@ import {
   sbSessionCookieOptions,
 } from "@/lib/supabase/auth-cookie";
 import {
+  getDeviceIdFromCookies,
+  mintDeviceToken,
+  deviceCookieOptions,
+} from "@/lib/supabase/device";
+import {
+  ensureProfileForDevice,
   ensureProfileForUser,
   pullHabitat,
   pushHabitat,
   upsertMediaItems,
 } from "@/lib/supabase/db";
-import { createAnonClient } from "@/lib/supabase/server";
+import { createAnonClient, getServiceSupabase } from "@/lib/supabase/server";
 import { supabaseConfigured } from "@/lib/supabase/env";
 import { normalizeHabitat } from "@/lib/seed";
 import type { HabitatState, MediaItem } from "@/lib/types";
 
 async function resolveAccess(): Promise<{
-  accessToken: string;
-  userId: string;
-  refreshToken: string;
+  mode: "service" | "anon";
+  accessToken: string | null;
+  userId: string | null;
+  refreshToken: string | null;
   expires_at?: number;
+  deviceId: string | null;
 } | null> {
+  const deviceId = await getDeviceIdFromCookies();
+
+  if (getServiceSupabase() && deviceId) {
+    return {
+      mode: "service",
+      accessToken: null,
+      userId: null,
+      refreshToken: null,
+      deviceId,
+    };
+  }
+
   const blob = await getSbSessionFromCookies();
-  if (!blob) return null;
+  if (!blob) return deviceId
+    ? {
+        mode: "service",
+        accessToken: null,
+        userId: null,
+        refreshToken: null,
+        deviceId,
+      }
+    : null;
 
   const sb = createAnonClient();
   if (!sb) return null;
@@ -34,40 +62,48 @@ async function resolveAccess(): Promise<{
   if (error || !data.session) return null;
 
   return {
+    mode: "anon",
     accessToken: data.session.access_token,
     userId: data.session.user.id,
     refreshToken: data.session.refresh_token,
     expires_at: data.session.expires_at,
+    deviceId,
   };
 }
 
-function attachSession(
+function attachAuth(
   res: NextResponse,
-  s: {
-    accessToken: string;
-    userId: string;
-    refreshToken: string;
-    expires_at?: number;
-  },
+  auth: NonNullable<Awaited<ReturnType<typeof resolveAccess>>>,
 ) {
-  const opts = sbSessionCookieOptions(
-    encodeSessionCookie({
-      access_token: s.accessToken,
-      refresh_token: s.refreshToken,
-      user_id: s.userId,
-      expires_at: s.expires_at,
-    }),
-  );
-  res.cookies.set(opts.name, opts.value, {
-    httpOnly: opts.httpOnly,
-    secure: opts.secure,
-    sameSite: opts.sameSite,
-    path: opts.path,
-    maxAge: opts.maxAge,
-  });
+  if (auth.mode === "anon" && auth.accessToken && auth.refreshToken && auth.userId) {
+    const opts = sbSessionCookieOptions(
+      encodeSessionCookie({
+        access_token: auth.accessToken,
+        refresh_token: auth.refreshToken,
+        user_id: auth.userId,
+        expires_at: auth.expires_at,
+      }),
+    );
+    res.cookies.set(opts.name, opts.value, {
+      httpOnly: opts.httpOnly,
+      secure: opts.secure,
+      sameSite: opts.sameSite,
+      path: opts.path,
+      maxAge: opts.maxAge,
+    });
+  }
+  if (auth.deviceId) {
+    const dev = deviceCookieOptions(mintDeviceToken(auth.deviceId));
+    res.cookies.set(dev.name, dev.value, {
+      httpOnly: dev.httpOnly,
+      secure: dev.secure,
+      sameSite: dev.sameSite,
+      path: dev.path,
+      maxAge: dev.maxAge,
+    });
+  }
 }
 
-/** Push habitat + media to Supabase */
 export async function POST(req: Request) {
   if (!supabaseConfigured()) {
     return NextResponse.json(
@@ -77,49 +113,84 @@ export async function POST(req: Request) {
   }
 
   try {
-    const auth = await resolveAccess();
+    const body = (await req.json().catch(() => ({}))) as {
+      deviceId?: string;
+      state?: HabitatState;
+      mediaOnly?: MediaItem[];
+    };
+
+    let auth = await resolveAccess();
+    // Allow body deviceId when service role present
+    if ((!auth || !auth.deviceId) && body.deviceId && getServiceSupabase()) {
+      auth = {
+        mode: "service",
+        accessToken: null,
+        userId: null,
+        refreshToken: null,
+        deviceId: body.deviceId.trim(),
+      };
+    }
+
     if (!auth) {
       return NextResponse.json(
         {
           ok: false,
-          error: "No cloud session — open studio once to sign in anonymously",
+          error: "No cloud session — call /api/studio/session first",
+          setup: "/api/studio/setup",
         },
         { status: 401 },
       );
     }
 
-    const body = (await req.json().catch(() => ({}))) as {
-      state?: HabitatState;
-      mediaOnly?: MediaItem[];
-    };
+    let profile =
+      auth.mode === "service" && auth.deviceId
+        ? await ensureProfileForDevice(
+            auth.deviceId,
+            body.state?.displayName,
+          )
+        : auth.userId && auth.accessToken
+          ? await ensureProfileForUser(auth.accessToken, auth.userId, {
+              deviceId: auth.deviceId || undefined,
+              displayName: body.state?.displayName,
+            })
+          : null;
 
-    const profile = await ensureProfileForUser(auth.accessToken, auth.userId, {
-      displayName: body.state?.displayName,
-    });
+    // Fallback: device via service if anon path missing profile tables
+    if (!profile && auth.deviceId && getServiceSupabase()) {
+      profile = await ensureProfileForDevice(
+        auth.deviceId,
+        body.state?.displayName,
+      );
+    }
+
     if (!profile) {
       return NextResponse.json(
         {
           ok: false,
           schemaReady: false,
           error: "Tables missing — run SQL migration in Supabase",
+          setup: "/api/studio/setup",
         },
         { status: 503 },
       );
     }
 
+    const token = auth.accessToken;
+
     if (body.mediaOnly?.length) {
       const ok = await upsertMediaItems(
-        auth.accessToken,
         profile.id,
         body.mediaOnly,
+        token,
       );
       const res = NextResponse.json({
         ok,
         cloud: true,
+        mode: auth.mode,
         profileId: profile.id,
         pushed: body.mediaOnly.length,
       });
-      attachSession(res, auth);
+      attachAuth(res, auth);
       return res;
     }
 
@@ -131,14 +202,15 @@ export async function POST(req: Request) {
     }
 
     const state = normalizeHabitat(body.state);
-    const ok = await pushHabitat(auth.accessToken, profile.id, state);
+    const ok = await pushHabitat(profile.id, state, token);
     const res = NextResponse.json({
       ok,
       cloud: true,
+      mode: auth.mode,
       profileId: profile.id,
       mediaCount: state.media.length,
     });
-    attachSession(res, auth);
+    attachAuth(res, auth);
     return res;
   } catch (e) {
     return NextResponse.json(
@@ -148,14 +220,25 @@ export async function POST(req: Request) {
   }
 }
 
-/** Pull habitat + media */
-export async function GET() {
+export async function GET(req: Request) {
   if (!supabaseConfigured()) {
     return NextResponse.json({ ok: true, cloud: false, habitat: null });
   }
 
   try {
-    const auth = await resolveAccess();
+    const url = new URL(req.url);
+    const qDevice = url.searchParams.get("deviceId")?.trim();
+    let auth = await resolveAccess();
+    if ((!auth || !auth.deviceId) && qDevice && getServiceSupabase()) {
+      auth = {
+        mode: "service",
+        accessToken: null,
+        userId: null,
+        refreshToken: null,
+        deviceId: qDevice,
+      };
+    }
+
     if (!auth) {
       return NextResponse.json(
         { ok: false, error: "No cloud session" },
@@ -163,7 +246,17 @@ export async function GET() {
       );
     }
 
-    const profile = await ensureProfileForUser(auth.accessToken, auth.userId);
+    const profile =
+      auth.mode === "service" && auth.deviceId
+        ? await ensureProfileForDevice(auth.deviceId)
+        : auth.userId && auth.accessToken
+          ? await ensureProfileForUser(auth.accessToken, auth.userId, {
+              deviceId: auth.deviceId || undefined,
+            })
+          : auth.deviceId && getServiceSupabase()
+            ? await ensureProfileForDevice(auth.deviceId)
+            : null;
+
     if (!profile) {
       return NextResponse.json({
         ok: true,
@@ -173,7 +266,7 @@ export async function GET() {
       });
     }
 
-    const remote = await pullHabitat(auth.accessToken, profile.id);
+    const remote = await pullHabitat(profile.id, auth.accessToken);
     const habitat = remote
       ? normalizeHabitat({
           ...(remote.state || {}),
@@ -187,10 +280,11 @@ export async function GET() {
       ok: true,
       cloud: true,
       schemaReady: true,
+      mode: auth.mode,
       profileId: profile.id,
       habitat,
     });
-    attachSession(res, auth);
+    attachAuth(res, auth);
     return res;
   } catch (e) {
     return NextResponse.json(
