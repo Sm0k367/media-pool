@@ -67,27 +67,27 @@ function buildParamsForModel(
       pitch: 0,
     };
   }
-  // Seed Speech
+  // Seed Speech — prefer feminine voice ids when available
   if (id.includes("seed-speech")) {
     return {
       text: script,
-      voice: "magnus_en_zh",
+      voice: "vivian_en_zh",
       speed: NARRATION_SPEED,
       emotion: "happy",
     };
   }
-  // Gemini Flash TTS
+  // Gemini Flash TTS — Kore is a natural female voice
   if (id.includes("gemini") && id.includes("tts")) {
     return {
       text: script,
-      voice_name: "Fenrir", // Excitable
+      voice_name: "Kore",
     };
   }
-  // Kling TTS
+  // Kling TTS — female overseas voice
   if (id.includes("kling") && id.includes("tts")) {
     return {
       text: script,
-      voice_id: "oversea_male1",
+      voice_id: "oversea_female1",
     };
   }
   // Generic fallbacks

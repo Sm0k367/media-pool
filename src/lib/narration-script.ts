@@ -1,9 +1,9 @@
 /**
  * Cinematic trailer VO — timed beats for on-screen titles + one continuous HD script.
- * Spoken by MiniMax Speech 2.8 HD (human quality). Never browser speechSynthesis.
+ * Spoken by MiniMax Speech 2.8 HD — natural female voice (not robotic browser TTS).
  */
 
-export const NARRATION_VERSION = "v3";
+export const NARRATION_VERSION = "v4-female";
 
 export const NARRATION_MODEL_PRIMARY = "pixio/speech-2.8-hd";
 export const NARRATION_MODEL_FALLBACKS = [
@@ -12,9 +12,10 @@ export const NARRATION_MODEL_FALLBACKS = [
   "pixio/gemini-3.1-flash-tts-preview",
 ] as const;
 
-export const NARRATION_VOICE = "Imposing_Manner";
+/** MiniMax female HD voice (Wise_Woman — warm, natural) */
+export const NARRATION_VOICE = "Wise_Woman";
 export const NARRATION_EMOTION = "happy";
-export const NARRATION_SPEED = 1.08;
+export const NARRATION_SPEED = 1.02;
 
 /** Continuous trailer VO (~28–32s at energetic pace). */
 export const NARRATION_SCRIPT = [
