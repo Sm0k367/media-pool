@@ -59,6 +59,13 @@ function AppShellBody({ children }: { children: React.ReactNode }) {
       tip: "See EVERYTHING you made, saved forever. Click anything to play it.",
     },
     {
+      href: "/settings",
+      label: "API Keys",
+      short: "Keys",
+      match: pathname === "/settings",
+      tip: "Add your own Pixio API key (stays in this browser). Generate on any host.",
+    },
+    {
       href: "/admin",
       label: "Admin",
       short: "Admin",
@@ -247,6 +254,37 @@ function AppShellBody({ children }: { children: React.ReactNode }) {
 
       {/* Spacer so fixed mobile dock doesn’t cover content */}
       {state.onboarded && <div className="h-16 md:hidden" aria-hidden />}
+
+      <footer className="mt-auto border-t border-white/5 px-3 py-4 text-center text-[11px] text-zinc-600 sm:px-5">
+        <nav className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+          <Link href="/privacy" className="hover:text-zinc-300">
+            Privacy
+          </Link>
+          <Link href="/terms" className="hover:text-zinc-300">
+            Terms
+          </Link>
+          <Link href="/aup" className="hover:text-zinc-300">
+            Acceptable Use
+          </Link>
+          <Link href="/settings" className="hover:text-orange-300">
+            Your API key
+          </Link>
+          <Link href="/admin" className="hover:text-zinc-300">
+            Admin
+          </Link>
+        </nav>
+        <p className="mt-2 text-[10px] text-zinc-700">
+          Epic OS Media Pool · keys stay in your browser ·{" "}
+          <a
+            href="https://github.com/Sm0k367/media-pool"
+            className="hover:text-zinc-400"
+            target="_blank"
+            rel="noreferrer"
+          >
+            GitHub
+          </a>
+        </p>
+      </footer>
     </div>
   );
 }

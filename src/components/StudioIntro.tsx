@@ -15,7 +15,9 @@ import {
 const PROMO_CACHE_KEY = "epic-os-promo-url-v1";
 const NARRATION_CACHE_KEY = `epic-os-narration-url-${NARRATION_VERSION}`;
 const DURATION = 30;
-/** Same-origin VO — reliable in browser audio element */
+/** Bundled spoken VO (MiniMax Speech HD) — primary on every deploy */
+const VO_STATIC = "/audio/intro-vo.mp3";
+/** Optional live stream if host has Pixio / user BYOK */
 const VO_STREAM = "/api/media/narration/stream";
 
 export function StudioIntro({ onDone }: { onDone: () => void }) {
@@ -116,24 +118,48 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
     };
   }, [armed]);
 
-  // Prefetch HD narration once (server cache + stream)
+  // Spoken VO: static bundled MP3 first (works on every host), then optional live forge
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
       setVoStatus((s) => (s === "ready" || s === "playing" ? s : "loading"));
       try {
-        // Prefer cached server URL; only POST if cold
+        // 1) Bundled spoken narration — always available
+        const head = await fetch(VO_STATIC, { method: "HEAD" });
+        if (!cancelled && head.ok) {
+          const a = voRef.current;
+          if (a) {
+            a.preload = "auto";
+            a.src = VO_STATIC;
+            a.load();
+          }
+          setNarrationReady(true);
+          setVoStatus("ready");
+          // background: warm server narration if keys exist (optional refresh)
+          void (async () => {
+            try {
+              const { apiFetch } = await import("@/lib/user-keys");
+              await apiFetch("/api/media/narration", { method: "POST" });
+            } catch {
+              /* optional */
+            }
+          })();
+          return;
+        }
+
+        // 2) Live Pixio VO via host or BYOK
+        const { apiFetch } = await import("@/lib/user-keys");
         let j: { url?: string; generationId?: string } = {};
-        const hit = await fetch("/api/media/narration");
+        const hit = await apiFetch("/api/media/narration");
         j = await hit.json();
         if (!j.url) {
-          const res = await fetch("/api/media/narration", { method: "POST" });
+          const res = await apiFetch("/api/media/narration", { method: "POST" });
           j = await res.json();
           if (j.generationId && !j.url) {
             for (let i = 0; i < 30; i++) {
               await new Promise((r) => setTimeout(r, 3000));
               if (cancelled) return;
-              const st = await fetch(
+              const st = await apiFetch(
                 `/api/pixio/status?id=${encodeURIComponent(j.generationId)}`,
               );
               const sj = await st.json();
@@ -166,7 +192,16 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
         }
         setVoStatus("failed");
       } catch {
-        if (!cancelled) setVoStatus("failed");
+        // Still try static path
+        if (!cancelled) {
+          const a = voRef.current;
+          if (a) {
+            a.src = VO_STATIC;
+            a.load();
+            setNarrationReady(true);
+            setVoStatus("ready");
+          } else setVoStatus("failed");
+        }
       }
     };
     void run();
@@ -226,51 +261,46 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
       a.pause();
       a.currentTime = 0;
       a.src = src;
-      a.volume = 0.95;
+      a.volume = 1;
       a.load();
       await a.play();
     };
 
-    try {
-      // Prefer same-origin stream (stable)
-      await tryPlay(VO_STREAM);
-      setVoStatus("playing");
-      scoreRef.current?.setDuck(0.55);
-      a.onended = () => {
-        scoreRef.current?.setDuck(1);
-      };
-      a.onerror = () => {
-        setVoStatus("failed");
-        scoreRef.current?.setDuck(1);
-      };
-    } catch {
-      // Fallback: direct Pixio URL from cache / API
-      try {
-        let url = "";
+    // Duck trailer bed under SPOKEN VO (primary experience)
+    scoreRef.current?.setDuck(0.22);
+    a.onended = () => {
+      scoreRef.current?.setDuck(1);
+    };
+    a.onerror = () => {
+      /* try next source */
+    };
+
+    const sources = [
+      VO_STATIC,
+      VO_STREAM,
+      (() => {
         try {
-          url = localStorage.getItem(NARRATION_CACHE_KEY) || "";
+          return localStorage.getItem(NARRATION_CACHE_KEY) || "";
         } catch {
-          /* ignore */
+          return "";
         }
-        if (!url) {
-          const hit = await fetch("/api/media/narration");
-          const j = await hit.json();
-          url = j.url || "";
-        }
-        if (url) {
-          await tryPlay(url);
-          setVoStatus("playing");
-          scoreRef.current?.setDuck(0.55);
-          return;
-        }
-        throw new Error("no vo url");
+      })(),
+    ].filter(Boolean);
+
+    for (const src of sources) {
+      try {
+        await tryPlay(src);
+        setVoStatus("playing");
+        return;
       } catch {
-        voStarted.current = false;
-        setVoStatus("failed");
-        setAudioError("Narration couldn’t start — score still rolling");
-        scoreRef.current?.setDuck(1);
+        /* next */
       }
     }
+
+    voStarted.current = false;
+    setVoStatus("failed");
+    setAudioError("Spoken VO blocked — allow sound, then tap again");
+    scoreRef.current?.setDuck(1);
   }, []);
 
   const startClock = useCallback(() => {
@@ -391,15 +421,14 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
   const titleScale = 1 + flash * 0.04 * beat.intensity;
 
   const soundLine = (() => {
-    if (!armed) return "Tap anywhere — score + HD narration start together";
+    if (!armed) return "Tap for spoken voice-over (HD) under a soft score bed";
     if (voStatus === "playing")
-      return "Soundtrack + HD VO locked · stay in the light";
-    if (voStatus === "loading")
-      return "Score live · HD narration still forging…";
-    if (voStatus === "ready") return "Score live · VO ready";
+      return "Spoken VO live · score ducked underneath";
+    if (voStatus === "loading") return "Loading spoken intro…";
+    if (voStatus === "ready") return "Spoken VO ready";
     if (voStatus === "failed")
-      return "Score live · narration delayed — trail still hits";
-    return "Score live";
+      return "VO blocked by browser — tap again with sound on";
+    return "Arming audio…";
   })();
 
   return (
@@ -474,7 +503,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
             }}
             className="max-w-[min(100%,22rem)] animate-pulse rounded-full border border-orange-400/80 bg-gradient-to-r from-orange-600/50 to-purple-600/50 px-6 py-4 text-center text-xs font-black uppercase tracking-[0.15em] text-orange-50 shadow-[0_0_60px_rgba(255,107,44,0.55)] backdrop-blur-md touch-manipulation sm:px-10 sm:py-5 sm:text-sm sm:tracking-[0.22em]"
           >
-            ▶ Tap to play soundtrack
+            ▶ Tap for spoken intro
           </button>
         </div>
       )}
@@ -524,7 +553,7 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
         >
           {armed
             ? beat.line
-            : "Press play — score and HD narration fire together"}
+            : "Press play — human HD voice speaks the trailer"}
         </p>
 
         <div className="mt-6 flex max-w-full flex-wrap justify-center gap-1.5 sm:mt-10 sm:gap-2">
@@ -600,7 +629,12 @@ export function StudioIntro({ onDone }: { onDone: () => void }) {
 export function StudioIntroGate({ children }: { children: React.ReactNode }) {
   const { ready } = useHabitat();
   const pathname = usePathname() || "";
-  const skipIntro = pathname.startsWith("/admin");
+  const skipIntro =
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/privacy") ||
+    pathname.startsWith("/terms") ||
+    pathname.startsWith("/aup") ||
+    pathname.startsWith("/settings");
   const [show, setShow] = useState(() => !skipIntro);
   const loadId = useRef(
     typeof performance !== "undefined" ? String(performance.now()) : "load",

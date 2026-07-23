@@ -1,11 +1,14 @@
 /**
  * Pixio generative media client
  * API: https://beta.pixio.myapps.ai
- * Auth: Authorization: Bearer PIXIO_API_KEY
+ * Auth: Authorization: Bearer <key>
+ *
+ * Keys resolve in order (request-scoped, never logged):
+ * 1) X-Pixio-Api-Key / Authorization from the browser (BYOK)
+ * 2) Server env PIXIO_API_KEY
  */
 
-export const PIXIO_BASE =
-  process.env.PIXIO_BASE_URL || "https://beta.pixio.myapps.ai";
+export const PIXIO_BASE_DEFAULT = "https://beta.pixio.myapps.ai";
 
 export type PixioModel = {
   id: string;
@@ -42,30 +45,93 @@ export function isMakerModeModel(m: PixioModel): boolean {
   return false;
 }
 
-/** Server-only — never import this module into client components for the key */
-function key(): string | null {
-  // Keys come only from environment (host / .env.local). Never hardcode.
-  const k = process.env.PIXIO_API_KEY?.trim() || "";
-  if (!k || k === "pxio_live_your_key_here" || k.includes("your_key")) {
+function sanitizeKey(raw: string): string | null {
+  const k = raw.trim();
+  if (!k) return null;
+  if (
+    k.includes("your_key") ||
+    k.includes("change-me") ||
+    k === "pxio_live_your_key_here" ||
+    k.length < 8
+  ) {
     return null;
   }
   return k;
 }
 
-export function pixioConfigured(): boolean {
-  return !!key();
+function envKey(): string | null {
+  return sanitizeKey(process.env.PIXIO_API_KEY || "");
 }
+
+/** Prefer user BYOK header, then server env. Never log the value. */
+export async function resolvePixioKey(): Promise<string | null> {
+  try {
+    const { headers } = await import("next/headers");
+    const h = await headers();
+    const fromHeader =
+      h.get("x-pixio-api-key") ||
+      h.get("X-Pixio-Api-Key") ||
+      "";
+    const auth = h.get("authorization") || h.get("Authorization") || "";
+    const bearer = auth.match(/^Bearer\s+(.+)$/i)?.[1] || "";
+    const userKey = sanitizeKey(fromHeader || bearer);
+    if (userKey) return userKey;
+  } catch {
+    /* not in request context */
+  }
+  return envKey();
+}
+
+export async function resolvePixioBase(): Promise<string> {
+  try {
+    const { headers } = await import("next/headers");
+    const h = await headers();
+    const fromUser = (h.get("x-pixio-base-url") || "").trim();
+    if (
+      fromUser.startsWith("https://") &&
+      !fromUser.includes(" ") &&
+      fromUser.length < 200
+    ) {
+      return fromUser.replace(/\/$/, "");
+    }
+  } catch {
+    /* ignore */
+  }
+  return (
+    process.env.PIXIO_BASE_URL?.trim() || PIXIO_BASE_DEFAULT
+  ).replace(/\/$/, "");
+}
+
+/** True if env OR request will have a key (request-aware for API routes) */
+export async function pixioConfiguredAsync(): Promise<boolean> {
+  return !!(await resolvePixioKey());
+}
+
+/** Sync check for env-only (UI boot / admin snapshot) */
+export function pixioConfigured(): boolean {
+  return !!envKey();
+}
+
+/** @deprecated use PIXIO_BASE_DEFAULT / resolvePixioBase */
+export const PIXIO_BASE = PIXIO_BASE_DEFAULT;
 
 async function api(
   method: string,
   path: string,
   body?: Record<string, unknown>,
 ): Promise<{ status: number; payload: unknown }> {
-  const k = key();
+  const k = await resolvePixioKey();
   if (!k) {
-    return { status: 401, payload: { error: "PIXIO_API_KEY not set" } };
+    return {
+      status: 401,
+      payload: {
+        error:
+          "No Pixio API key. Add yours in Settings, or set PIXIO_API_KEY on the host.",
+      },
+    };
   }
-  const res = await fetch(`${PIXIO_BASE}${path}`, {
+  const base = await resolvePixioBase();
+  const res = await fetch(`${base}${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${k}`,
@@ -91,7 +157,7 @@ function httpError(status: number, payload: unknown): string | null {
     (typeof p?.message === "string" && p.message) ||
     "";
   if (status === 401)
-    return "Pixio rejected the API key — set PIXIO_API_KEY in .env.local";
+    return "Pixio rejected the API key — check Settings → Your API key (or host env)";
   if (status === 402)
     return `Pixio: insufficient credits${detail ? ` — ${detail}` : ""}`;
   if (status === 429)

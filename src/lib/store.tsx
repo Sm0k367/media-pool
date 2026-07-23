@@ -25,6 +25,7 @@ import {
   buildWeekPack,
 } from "./brand-kit";
 import { uid } from "./id";
+import { apiFetch, hasUserPixioKey } from "./user-keys";
 
 const STORAGE_KEY = "epic-os-media-v6";
 const LEGACY_KEYS = [
@@ -157,12 +158,13 @@ export function HabitatProvider({ children }: { children: ReactNode }) {
 
   const refreshPixio = useCallback(async () => {
     try {
-      const res = await fetch("/api/pixio/models");
+      const res = await apiFetch("/api/pixio/models");
       const data = await res.json();
-      setPixioConfigured(!!data.configured);
+      // Host key OR user BYOK counts as configured for the UI
+      setPixioConfigured(!!data.configured || hasUserPixioKey());
       setPixioModels(Array.isArray(data.models) ? data.models : []);
     } catch {
-      setPixioConfigured(false);
+      setPixioConfigured(hasUserPixioKey());
       setPixioModels([]);
     }
   }, []);
@@ -221,7 +223,7 @@ export function HabitatProvider({ children }: { children: ReactNode }) {
           });
 
       try {
-        const res = await fetch("/api/media/generate", {
+        const res = await apiFetch("/api/media/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -464,7 +466,7 @@ export function HabitatProvider({ children }: { children: ReactNode }) {
       const item = mediaRef.current.find((m) => m.id === mediaId);
       if (!item?.generationId) return;
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           `/api/pixio/status?id=${encodeURIComponent(item.generationId)}`,
         );
         const data = await res.json();
@@ -486,7 +488,7 @@ export function HabitatProvider({ children }: { children: ReactNode }) {
   /** Pull finished jobs from Pixio (fixes videos that completed but never hit Studio) */
   const syncFromPixio = useCallback(async () => {
     try {
-      const res = await fetch("/api/pixio/history?limit=40&succeeded=1");
+      const res = await apiFetch("/api/pixio/history?limit=40&succeeded=1");
       const data = await res.json();
       if (!res.ok) {
         return { imported: 0, error: data.error || "Sync failed" };
@@ -649,7 +651,7 @@ export function HabitatProvider({ children }: { children: ReactNode }) {
         } catch (e) {
           // last resort: Pixio merge (may drop audio) + warn
           try {
-            const res = await fetch("/api/media/stitch", {
+            const res = await apiFetch("/api/media/stitch", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -695,7 +697,7 @@ export function HabitatProvider({ children }: { children: ReactNode }) {
       // add_audio only (1 video + audio tracks)
       if (mode === "add_audio" && videoItems[0] && audioItems[0]) {
         try {
-          const res = await fetch("/api/media/stitch", {
+          const res = await apiFetch("/api/media/stitch", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({

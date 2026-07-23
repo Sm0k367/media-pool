@@ -123,6 +123,14 @@ audio {
   box-shadow: 0 0 24px rgba(255, 107, 44, 0.25), 0 0 48px rgba(155, 123, 184, 0.12);
 }
 
+/* Legal white pages on dark app chrome */
+.prose-legal p {
+  margin: 0;
+}
+.prose-legal a {
+  color: #9a3412;
+}
+
 @keyframes fadeUp {
   from {
     opacity: 0;

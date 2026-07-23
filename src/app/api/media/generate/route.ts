@@ -10,7 +10,7 @@ import {
   guessMime,
   isMakerModeModel,
   listPixioModels,
-  pixioConfigured,
+  pixioConfiguredAsync,
   resolveVideoDuration,
   startPixioGeneration,
   waitPixioGeneration,
@@ -111,11 +111,12 @@ export async function POST(req: Request) {
     const forceLocal =
       process.env.EPIC_LOCAL_ONLY === "1" ||
       process.env.EPIC_LOCAL_ONLY === "true";
+    const hasPixio = await pixioConfiguredAsync();
 
-    // Fully local path — no cloud key required (images + storyboard/audio packages)
+    // Fully local path — no cloud key (env or user BYOK) required
     if (
       forceLocal ||
-      !pixioConfigured() ||
+      !hasPixio ||
       (modality !== "image" && modality !== "video" && modality !== "audio")
     ) {
       const items = createLocalSwarm(
