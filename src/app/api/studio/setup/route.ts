@@ -125,15 +125,18 @@ export async function GET() {
     };
   }
 
-  // Tables via REST
+  // Tables via REST (anon narrowed above)
+  const apiKey = anon as string;
+  const baseUrl = url as string;
+
   async function tableOk(name: string) {
     try {
       const r = await fetch(
-        `${url}/rest/v1/${name}?select=id&limit=1`,
+        `${baseUrl}/rest/v1/${name}?select=id&limit=1`,
         {
           headers: {
-            apikey: anon,
-            Authorization: `Bearer ${anon}`,
+            apikey: apiKey,
+            Authorization: `Bearer ${apiKey}`,
             Accept: "application/json",
           },
           cache: "no-store",
